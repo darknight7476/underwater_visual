@@ -1,0 +1,177 @@
+﻿"""
+PyVista 3D 全空间渲染
+
+本模块负责构建和更新水下声学仿真的 3D 场景可视化。
+利用 PyVista (基于 VTK) 进行离线渲染，并通过 Trame 的 VtkRemoteView
+将渲染窗口实时推送到前端 Web 界面。
+包含：海底表面、声源/接收器标记、射线路径、传播损失 (TL) 云图。
+"""
+
+import json
+import math
+import numpy as np
+import pyvista as pv
+from trame.widgets.vtk import VtkRemoteView
+
+# 全局状态：PyVista 绘图器、远程视图对象、初始化标志
+_PLOTTER = None
+_VIEW = None
+_INIT = False
+
+def get_plotter():
+    """
+    获取或创建 PyVista 绘图器 (单例模式)。
+    在第一次调用时创建离屏渲染器，设置背景色和窗口尺寸。
+    """
+
+    global _PLOTTER
+    if _PLOTTER is None:
+        _PLOTTER = pv.Plotter(off_screen=True, window_size=[800, 600])
+        _PLOTTER.background_color = "#1a1a2e"            # 深蓝色背景
+    return _PLOTTER
+
+def build_scene(state, ctrl):
+    """
+    构建初始场景，用于 Trame 的界面布局。
+    在第一次调用时执行基础初始化（清空场景、添加坐标轴、添加海面和海底平面），
+    并返回一个 VtkRemoteView 实例，供前端挂载。
+
+    :param state: Trame 状态对象
+    :param ctrl: Trame 控制器对象（未直接使用，但保留接口）
+    :return: VtkRemoteView 对象
+    """
+
+    global _VIEW, _INIT
+
+    pl = get_plotter()
+
+    if not _INIT:
+        pl.clear()
+        pl.show_axes()          # 显示坐标轴
+
+        # 读取仿真参数，用于确定场景范围
+        max_r = float(getattr(state, "range", 10000.0))
+        btm = float(getattr(state, "bottom_depth", 200.0))
+
+        # 平面半宽，根据距离自适应
+        sz = max_r * 0.15
+
+        # 添加海面（浅蓝色半透明）和海底（深绿色半透明）
+        for pos, col, op in [(0, "#87ceeb", 0.15), (-btm, "#4a6741", 0.4)]:
+            # 创建一个矩形平面，中心在 (max_r/2, 0, pos)，大小为 max_r x (sz*2)
+            # direction=(0,0,1) 表示平面法线沿 Z 轴（水平面）
+            surf = pv.Plane(center=(max_r/2, 0, pos), i_size=max_r, j_size=sz*2, direction=(0, 0, 1))
+
+            pl.add_mesh(surf, color=col, opacity=op, pickable=False)
+        _INIT = True
+
+    # 创建 VtkRemoteView，将渲染窗口与前端 Web 视图关联
+    _VIEW = VtkRemoteView(pl.ren_win)
+    return _VIEW
+
+def update_scene(state):
+    """
+    当仿真结果更新时，重新绘制整个场景。
+    清除所有已有对象，重新添加背景平面、声源/接收器标记、射线轨迹和传播损失云图。
+
+    :param state: Trame 状态对象，包含所有仿真数据和参数
+    """
+
+    global _VIEW
+    pl = get_plotter()
+
+    # 清空所有绘制的对象 (包括之前添加的网格)
+    pl.renderer.RemoveAllViewProps()
+    pl.clear()          # 清空所有网格和演员
+    pl.show_axes()      # 重新显示坐标轴
+
+    # 读取当前参数
+    max_r = float(getattr(state, "range", 10000.0))
+    btm = float(getattr(state, "bottom_depth", 200.0))
+    src_d = float(getattr(state, "source_depth", 50.0))
+    rcv_d = float(getattr(state, "receiver_depth", 80.0))
+    bearing = float(getattr(state, "bearing", 0.0))
+    tl_list = json.loads(state.tl_data) if state.tl_data and state.tl_data != "[]" else []
+    sz = max_r * 0.15       # 平面半宽
+
+    # ----- 1. 添加海面和海底平面 -----
+    for zpos, col, op in [(0, "#87ceeb", 0.15), (-btm, "#4a6741", 0.4)]:
+        surf = pv.Plane(center=(max_r/2, 0, zpos), i_size=max_r, j_size=sz*2, direction=(0, 0, 1))
+        pl.add_mesh(surf, color=col, opacity=op, pickable=False)
+
+    # ----- 2. 声源标记 (红色球体 + 标签) -----
+    sc = [0, 0, -src_d]         # 假设声源在 X=0, Y=0 位置
+    pl.add_mesh(pv.Sphere(center=sc, radius=max_r*0.01), color="#ff1744", pickable=False)
+    sl = pv.PolyData(sc)        # 创建点数据用于标签
+    sl["l"] = ["Src"]           # 添加标签文本
+    pl.add_point_labels(sl, "l", point_size=0, font_size=11, text_color="#ff1744", shape=None, pickable=False)
+
+    # ----- 3. 接收器标记 (蓝色球体 + 标签) -----
+    br = math.radians(bearing)
+    rc = [max_r * math.cos(br), max_r * math.sin(br), -rcv_d]
+    pl.add_mesh(pv.Sphere(center=rc, radius=max_r*0.01), color="#2979ff", pickable=False)
+    rl = pv.PolyData(rc)
+    rl["l"] = ["Rcv"]
+    pl.add_point_labels(rl, "l", point_size=0, font_size=11, text_color="#2979ff", shape=None, pickable=False)
+
+
+    # ----- 4. 射线路径 (三维曲线) -----
+    if hasattr(state, "ray_data") and state.ray_data and state.ray_data != "[]":
+        try:
+            raw = json.loads(state.ray_data)
+            if len(raw) >= 3:
+                n = len(raw) // 3
+                pts = np.array(raw, dtype=float).reshape(n, 3)
+                # 分批添加，避免单条线路过大导致卡顿（每批最多 3000 个点）
+                chunk = 3000
+                for start in range(0, n - 1, chunk):
+                    end = min(start + chunk, n)
+                    seg = pts[start:end]
+                    if len(seg) < 2:
+                        continue
+                    pl.add_mesh(pv.lines_from_points(seg), color="#00ff88", line_width=0.6, opacity=0.3, pickable=False)
+        except Exception as e:
+            print(f"[Scene] ray error: {e}")
+
+    # ----- 5. 传播损失 (TL) 云图 -----
+    # 优先使用 2D TL (depth_grid + tl_2d), 回退到 1D (tl_x + tl_data)
+    tl_ok = False
+    if (hasattr(state, "tl_2d") and state.tl_2d and state.tl_2d != "[]"
+            and hasattr(state, "depth_grid") and state.depth_grid and state.depth_grid != "[]"):
+        try:
+            tl_2d = np.array(json.loads(state.tl_2d), dtype=float)
+            depth_arr = np.array(json.loads(state.depth_grid), dtype=float)
+            rng_arr = np.array(json.loads(state.tl_x), dtype=float) if (state.tl_x and state.tl_x != "[]") else np.array([])
+            if len(depth_arr) > 0 and len(rng_arr) > 0 and tl_2d.size == len(depth_arr) * len(rng_arr):
+                nz, nx = len(depth_arr), len(rng_arr)
+                tl_2d = tl_2d.reshape(nz, nx)
+                X, Z = np.meshgrid(rng_arr, -depth_arr)
+                grid = pv.StructuredGrid(X, np.zeros_like(X), Z)
+                grid["TL (dB)"] = tl_2d.ravel(order="F")
+                pl.add_mesh(grid, scalars="TL (dB)", cmap="jet",
+                            opacity=0.3, show_scalar_bar=True, pickable=False)
+                tl_ok = True
+        except Exception as e:
+            print(f"[Scene] TL 2D error: {e}")
+
+    # 回退: 1D TL 沿深度平铺 (旧格式兼容)
+    if not tl_ok and hasattr(state, "tl_x") and state.tl_x and state.tl_x != "[]" and len(tl_list) > 0:
+        try:
+            x = np.array(json.loads(state.tl_x))
+            y = np.linspace(0, btm, 20)
+            X, Z = np.meshgrid(x, -y)
+            grid = pv.StructuredGrid(X, np.zeros_like(X), Z)
+            grid["TL (dB)"] = np.tile(np.array(tl_list), (20, 1)).ravel(order="F")
+            pl.add_mesh(grid, scalars="TL (dB)", cmap="jet", opacity=0.3, show_scalar_bar=True, pickable=False)
+        except Exception as e:
+            print(f"[Scene] TL 1D error: {e}")
+
+    # ----- 6. 设置相机视角 -----
+    # 相机位置：从斜上方观察，焦点在场景中心偏下
+    pl.camera_position = [
+        (max_r*1.5, max_r*1.2, btm*0.5),       # 相机位置 (x, y, z)
+        (max_r/2, 0, -btm/2),                  # 焦点 (场景中心)
+        (0, 0, 1)                              # 上方向 (Z 轴向上)
+    ]
+    # 触发渲染，更新远程视图
+    pl.render()

@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+message SignalParams {
+  double frequency = 1;
+  double bandwidth = 2;
+  double duration = 3;
+  double source_level = 4;
+  string waveform = 5;
+}
+
+message ChannelConfig {
+  double source_depth = 1;
+  double receiver_depth = 2;
+  double range = 3;
+  double bottom_depth = 4;
+  repeated double ssp = 5;
+  double bearing = 6;               // 方位角 (度), 0 = 正X方向
+  double bottom_soundspeed = 7;      // 海底声速 (m/s), 默认 1600
+  double bottom_density = 8;         // 海底密度 (kg/m^3), 默认 1600
+  double bottom_absorption = 9;      // 海底吸收系数 (dB/λ), 默认 0.1
+  double min_angle = 10;             // 射线最小发射仰角 (度), 默认 -20
+  double max_angle = 11;             // 射线最大发射仰角 (度), 默认 20
+}
+
+message SimulationRequest {
+  string source = 1;
+  SignalParams signal = 2;
+  ChannelConfig channel = 3;
+}
+
+message SimulationResult {
+  string id = 1;
+  string source = 2;
+  SignalParams signal = 3;
+  ChannelConfig channel = 4;
+  repeated double range_grid = 5;
+  repeated double tl = 6;
+  repeated double rays = 7;           // [x0,y0,z0, x1,y1,z1, ...] 三维坐标
+  repeated double eigenray_delays = 8;
+  repeated double eigenray_amps = 9;
+  double created_at = 10;
+  int32 dimension = 11;               // 3 = 三维空间
+  repeated double depth_grid = 12;     // 2D TL 深度坐标 (m)
+  repeated double tl_2d = 13;          // 2D TL 场, 行优先 [depth0_r0,depth0_r1,...,depth1_r0,...]
+}
+
+message StatusUpdate {
+  string id = 1;
+  string status = 2;
+  double progress = 3;
+}

@@ -1,0 +1,10 @@
+*.png
+*.rar
+*.zip
+*.7z
+.idea/
+.vscode/
+venv/
+CLAUDE.md
+.claude/
+IMPLEMENTATION_THINKING.md

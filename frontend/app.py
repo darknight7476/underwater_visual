@@ -1,0 +1,191 @@
+﻿"""
+Trame 前端入口 - 三栏布局
+
+本模块定义了基于 Trame 的水下声学仿真平台前端界面。
+它负责：
+- 提供信号参数和信道参数的配置面板
+- 显示水下声场场景 (3D 或 2D 可视化)
+- 展示 SSP (声速剖面) 图和多径到达结构图
+- 与后端 (FastAPI) 通过 HTTP 和 Redis 通信，驱动仿真计算并更新结果
+"""
+import os, sys
+# 将项目根目录加入 Python 路径，以便导入 frontend 包
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# ── 先创建 server 并锁定 client_type ──
+# Trame 支持 Vue2 和 Vue3，这里强制使用 Vue2 以确保与现有组件兼容
+from trame.app import get_server as _get_server
+server = _get_server()
+server.client_type = "vue2"
+
+# ── 再导入 UI 组件 ──
+from trame.ui.vuetify import VAppLayout           # Vuetify 风格的布局
+from trame.widgets import vuetify, html           # 界面元素
+from frontend.signal_panel import build_signal_panel        # 左侧信号控制面板
+from frontend.scene import build_scene, update_scene        # 中间场景可视化 (构建与更新)
+from frontend.charts import build_ssp_chart_src, build_multipath_chart_src      # 生成图表 Base64 数据
+from frontend.redis_hook import start_redis_subscriber      # 启动 Redis 订阅线程
+
+# 获取状态和控制器对象
+state, ctrl = server.state, server.controller
+
+# 设置浏览器标题栏
+state.trame__title = "水下声学仿真平台"
+
+# 定义默认的信号参数 (频率、带宽、脉宽、声源级、波形)
+SIG = {
+        "frequency": 3000,
+        "bandwidth": 500,
+        "duration": 0.1,
+        "source_level": 180,
+        "waveform": "CW"}
+
+# 定义默认的信道参数 (源深、接收深、距离、海底深度、声速剖面、方位角)
+CH = {
+        "source_depth": 50,
+        "receiver_depth": 80,
+        "range": 10000,
+        "bottom_depth": 200,
+        "ssp": "0,1540,50,1525,100,1520,200,1500",      # 深度-声速对，用逗号分隔
+        "bearing": 0,
+        "bottom_soundspeed": 1600,
+        "bottom_density": 1600,
+        "bottom_absorption": 0.1,
+        "min_angle": -20,
+        "max_angle": 20}
+
+# 将所有参数挂载到 state 上，供前端输入控件绑定 (v-model)
+for k, v in {**SIG, **CH}.items():
+    setattr(state, k, v)
+
+# 其他状态变量：仿真状态、传播损失数据、射线数据、特征声线时延/幅度等
+state.sim_status = "idle"               # idle / running / done / error:...
+state.tl_data = "[]"                    # 传播损失矩阵 (JSON 字符串, 1D 向后兼容)
+state.tl_x = "[]"                       # 距离网格 (JSON 字符串)
+state.ray_data = "[]"                   # 射线轨迹数据 (JSON 字符串)
+state.eigen_delays = "[]"               # 特征声线时延
+state.eigen_amps = "[]"                 # 特征声线幅度
+state.depth_grid = "[]"                 # 2D TL 深度坐标
+state.tl_2d = "[]"                      # 2D TL 场数据 (行优先展平)
+state.ssp_chart_src = ""                # SSP 图表的 Base64 图片源
+state.multipath_chart_src = ""          # 多径到达图的 Base64 图片源
+
+
+def on_run():
+    """
+    点击「运行」按钮时触发的回调函数
+    将当前界面上的所有参数打包成 JSON，通过 HTTP POST 发送给后端 /api/sim/run
+    :return:
+    """
+    import requests
+    # 解析 SSP 字符串为浮点数列表
+    ssp_list = [float(x) for x in str(state.ssp).split(",") if x.strip()]
+
+    payload = {"source": "bellhop_arlpy",             # 指定使用 Bellhop 声学模型
+        "signal": {
+            "frequency": float(state.frequency),
+            "bandwidth": float(state.bandwidth),
+            "duration": float(state.duration),
+            "source_level": float(state.source_level),
+            "waveform": str(state.waveform)
+        },
+        "channel": {
+            "source_depth": float(state.source_depth),
+            "receiver_depth": float(state.receiver_depth),
+            "range": float(state.range),
+            "bottom_depth": float(state.bottom_depth),
+            "bearing": float(state.bearing), "ssp": ssp_list,
+            "bottom_soundspeed": float(state.bottom_soundspeed),
+            "bottom_density": float(state.bottom_density),
+            "bottom_absorption": float(state.bottom_absorption),
+            "min_angle": float(state.min_angle),
+            "max_angle": float(state.max_angle)
+        }
+    }
+    try:
+        # 向后端发送仿真请求 (超时 5 秒)
+        r = requests.post("http://127.0.0.1:8000/api/sim/run", json=payload, timeout=5)
+        state.sim_status = "running"    # 标记为正在运行
+    except Exception as e:
+        state.sim_status = f"error: {e}"
+
+    # 通知前端状态已变化 (触发 UI 更新)
+    state.dirty("sim_status")
+# 将回调注册到控制器，供按钮点击事件调用
+ctrl.on_run = on_run
+
+def on_data_update(data: dict):
+    """
+    当 Redis 订阅收到后端发布的结果数据时，本函数被调用
+    更新状态中的传播损失、射线、特征声线等数据，并触发生成图表和更新 3D 场景
+    :param data: 后端返回的完整结果字典
+    :return:
+    """
+    import json
+    # 更新各类数据 (如果字段存在)
+    if "tl" in data: state.tl_data = json.dumps(data["tl"])
+    if "range_grid" in data: state.tl_x = json.dumps(data["range_grid"])
+
+    # 2D TL 场 (新字段)
+    if "depth_grid" in data: state.depth_grid = json.dumps(data["depth_grid"])
+    if "tl_2d" in data: state.tl_2d = json.dumps(data["tl_2d"])
+
+    # 本征声线 (限制数量避免前端卡顿)
+    if "eigenray_delays" in data:
+        delays = data["eigenray_delays"]
+        state.eigen_delays = json.dumps(delays)
+    if "eigenray_amps" in data:
+        amps = data["eigenray_amps"]
+        state.eigen_amps = json.dumps(amps)
+
+    if "rays" in data: state.ray_data = json.dumps(data["rays"])
+
+    # 更新仿真状态为完成
+    state.sim_status = "done"
+
+    # 根据最新数据生成 SSP 和多径到达的静态图表 (Base64 PNG)
+    state.ssp_chart_src = build_ssp_chart_src(state)
+    state.multipath_chart_src = build_multipath_chart_src(state)
+
+    # 一次性标记所有变更的状态为脏，触发前端重新渲染
+    state.dirty("tl_data|tl_x|depth_grid|tl_2d|ray_data|eigen_delays|eigen_amps|sim_status|ssp_chart_src|multipath_chart_src")
+
+    # 更新 3D 场景 (使用最新的射线和传播损失数据)
+    update_scene(state)
+ctrl.on_data_update = on_data_update        # 注册到控制器，供 Redis 订阅模块调用
+
+
+# ── 布局 ──
+with VAppLayout(server) as layout:
+    # 顶栏
+    with vuetify.VAppBar(color="primary", dense=True, dark=True):
+        vuetify.VToolbarTitle("🌊 水下声学仿真平台", classes="ml-4")
+
+    # 主区域 (占据剩余空间)
+    with vuetify.VMain():
+        with vuetify.VContainer(fluid=True, classes="fill-height pa-0"):
+            with vuetify.VRow(classes="fill-height"):
+                # 左栏 (3/12) : 信号与控制面板
+                with vuetify.VCol(cols=3, classes="pa-2"):
+                    build_signal_panel(state, ctrl)
+
+                # 中栏 (6/12) : 3D/2D 场景可视化
+                with vuetify.VCol(cols=6, classes="pa-2"):
+                    build_scene(state, ctrl)
+
+                # 右栏 (3/12) : 图表显示 (SSP 和 多径到达)
+                with vuetify.VCol(cols=3, classes="pa-2"):
+                    html.H3("Channel Response", classes="text-h6 mb-2")
+                    vuetify.VDivider(classes="mb-2")
+                    html.Div("SSP", classes="text-body-2 mb-1")
+                    # 使用 v-bind:src 绑定到 state.ssp_chart_src，动态显示图片
+                    html.Img(v_bind_src=("ssp_chart_src", ""), style="width:100%;max-height:200px;")
+                    html.Div("Multipath Arrival", classes="text-body-2 mt-3 mb-1")
+                    html.Img(v_bind_src=("multipath_chart_src", ""), style="width:100%;max-height:150px;")
+
+# 启动 Redis 订阅线程，监听后端结果，收到数据后调用 ctrl.on_data_update
+start_redis_subscriber(server)
+
+# 启动 Trame 开发服务器 (默认监听 8080 端口)
+if __name__ == "__main__":
+    server.start(port=8080)
