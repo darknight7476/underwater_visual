@@ -26,7 +26,7 @@ def build_signal_panel(state, ctrl):
         state._sig_inited = True
 
     # 创建一张卡片，高度填充父容器
-    with vuetify.VCard(classes="pa-4 fill-height") as card:
+    with vuetify.VCard(classes="pa-4", style="height:100%; overflow-y:auto;") as card:
         # ---- 信号参数区域 ----
         vuetify.VCardTitle("信号参数", classes="text-h6")
 

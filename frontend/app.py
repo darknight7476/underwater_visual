@@ -8,10 +8,6 @@ Trame 前端入口 - 三栏布局
 - 展示 SSP (声速剖面) 图和多径到达结构图
 - 与后端 (FastAPI) 通过 HTTP 和 Redis 通信，驱动仿真计算并更新结果
 """
-import os, sys
-# 将项目根目录加入 Python 路径，以便导入 frontend 包
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 # ── 先创建 server 并锁定 client_type ──
 # Trame 支持 Vue2 和 Vue3，这里强制使用 Vue2 以确保与现有组件兼容
 from trame.app import get_server as _get_server
@@ -44,7 +40,7 @@ SIG = {
 CH = {
         "source_depth": 50,
         "receiver_depth": 80,
-        "range": 10000,
+        "range": 1000,
         "bottom_depth": 200,
         "ssp": "0,1540,50,1525,100,1520,200,1500",      # 深度-声速对，用逗号分隔
         "bearing": 0,
@@ -156,25 +152,24 @@ ctrl.on_data_update = on_data_update        # 注册到控制器，供 Redis 订
 
 
 # ── 布局 ──
-with VAppLayout(server) as layout:
+with VAppLayout(server, full_height=True) as layout:
     # 顶栏
-    with vuetify.VAppBar(color="primary", dense=True, dark=True):
+    with vuetify.VAppBar(color="primary", dense=True, dark=True,):
         vuetify.VToolbarTitle("🌊 水下声学仿真平台", classes="ml-4")
 
     # 主区域 (占据剩余空间)
-    with vuetify.VMain():
-        with vuetify.VContainer(fluid=True, classes="fill-height pa-0"):
-            with vuetify.VRow(classes="fill-height"):
-                # 左栏 (3/12) : 信号与控制面板
-                with vuetify.VCol(cols=3, classes="pa-2"):
+    with vuetify.VMain(style="height: calc(100vh - 64px); overflow: hidden;", classes=""):
+        with vuetify.VContainer(fluid=True, classes="pa-0",style="height: 100%; overflow: hidden;"):
+            with vuetify.VRow(classes="fill-height" ,style="height:100%; margin:0;"):
+                # 左栏 (3/12) : 信号与控制面板 (内部滚动)
+                with vuetify.VCol(cols=3, id="col-left", classes="pa-2", style="height: 100%; overflow-y:auto;"):
                     build_signal_panel(state, ctrl)
-
-                # 中栏 (6/12) : 3D/2D 场景可视化
-                with vuetify.VCol(cols=6, classes="pa-2"):
+                # 中栏 (6/12) : 3D/2D 场景可视化 (禁止滚动)
+                with vuetify.VCol(cols=6, classes="pa-2", style="overflow:hidden;"):
                     build_scene(state, ctrl)
 
-                # 右栏 (3/12) : 图表显示 (SSP 和 多径到达)
-                with vuetify.VCol(cols=3, classes="pa-2"):
+                # 右栏 (3/12) : 图表显示 (内部滚动)
+                with vuetify.VCol(cols=3, classes="pa-2", style="height: 100%; overflow-y:auto; "):
                     html.H3("Channel Response", classes="text-h6 mb-2")
                     vuetify.VDivider(classes="mb-2")
                     html.Div("SSP", classes="text-body-2 mb-1")
@@ -182,6 +177,8 @@ with VAppLayout(server) as layout:
                     html.Img(v_bind_src=("ssp_chart_src", ""), style="width:100%;max-height:200px;")
                     html.Div("Multipath Arrival", classes="text-body-2 mt-3 mb-1")
                     html.Img(v_bind_src=("multipath_chart_src", ""), style="width:100%;max-height:150px;")
+
+
 
 # 启动 Redis 订阅线程，监听后端结果，收到数据后调用 ctrl.on_data_update
 start_redis_subscriber(server)
