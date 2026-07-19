@@ -205,9 +205,11 @@ class BellhopArlpySimulator:
 
         # ---- build environments ----------------------------------------
         try:
-            # TL grid: multiple depths × ranges
-            depth_grid = np.linspace(0, bot_d, 50)
-            range_grid_pts = np.linspace(0, max_r, 200)
+            # TL grid: 深度方向每10m一个点，距离方向每50m一个点
+            n_depth = max(2, int(bot_d / 5) + 1)
+            n_range = max(2, int(max_r / 10) + 1)
+            depth_grid = np.linspace(0, bot_d, n_depth)
+            range_grid_pts = np.linspace(0, max_r, n_range)
             env_tl = self._build_env(req,
                                      rx_depth=depth_grid,
                                      rx_range=range_grid_pts)

@@ -86,18 +86,35 @@ def build_multipath_chart_src(state):
     if not delays or len(delays) != len(amps):
         return ""
 
-    # 过滤 NaN / Inf
-    delays = [d for d in delays if isinstance(d, (int, float)) and np.isfinite(d)]
-    amps = [a for a in amps if isinstance(a, (int, float)) and np.isfinite(a)]
-    if not delays or len(delays) != len(amps):
+    # 过滤 NaN / Inf（成对过滤，保证配对正确）
+    pairs = [(d, a) for d, a in zip(delays, amps)
+             if isinstance(d, (int, float)) and isinstance(a, (int, float))
+             and np.isfinite(d) and np.isfinite(a)]
+    if not pairs:
         return ""
+    delays, amps = zip(*pairs)
 
     fig, ax = plt.subplots(figsize=(4.5, 2))
-    # 计算柱宽：若有多条声线，取最大时延的 1/30，但至少有 0.0005 秒宽度
-    max_d = max(delays)
-    bw = max(0.0005, max_d / 30.0) if max_d > 0 else 0.001
-    ax.bar(delays, amps, width=bw, color="#2196f3", alpha=0.85)
-    ax.set_xlabel("Delay (s)"); ax.set_ylabel("Amplitude")
+    # 按时延排序，避免错乱
+    pairs = sorted(zip(delays, amps), key=lambda x: x[0])
+    delays_sorted, amps_sorted = zip(*pairs)
+    delays, amps = list(delays_sorted), list(amps_sorted)
+
+    # 转为相对时延（减去最先到达时间，第一条路径视为 t=0）
+    t0 = delays[0]
+    delays = [d - t0 for d in delays]
+
+    # 竖线图（stem），避免柱状图重叠问题
+    markerline, stemlines, baseline = ax.stem(delays, amps,
+                                              linefmt="#2196f3",
+                                              markerfmt="o",
+                                              basefmt="gray")
+    plt.setp(stemlines, linewidth=1.2)
+    plt.setp(markerline, markersize=4)
+    # 叠加包络连线，直观显示时间扩散
+    ax.plot(delays, amps, color="#ff6f00", linewidth=1.0, marker="o", markersize=3, alpha=0.5)
+    ax.set_xlabel("Relative delay (s)"); ax.set_ylabel("Amplitude")
     ax.set_title("Multipath Arrival", pad=8)
+    ax.margins(x=0.05)  # x轴左右留5%边距，避免原点与y轴重叠
     fig.tight_layout()
     return _fig_to_src(fig)

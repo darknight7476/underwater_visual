@@ -66,6 +66,12 @@ def build_scene(state, ctrl):
             surf = pv.Plane(center=(max_r/2, 0, pos), i_size=max_r, j_size=sz*2, direction=(0, 0, 1))
 
             pl.add_mesh(surf, color=col, opacity=op, pickable=False)
+        # 设置初始相机视角（只在第一次创建时生效，后续更新不重置）
+        pl.camera_position = [
+            (max_r*1.5, max_r*1.2, btm*0.5),       # 位置 (x, y, z)
+            (max_r/2, 0, -btm/2),                  # 焦点 (场景中心)
+            (0, 0, 1)                              # 上方向 (Z 轴向上)
+        ]
         _INIT = True
 
 
@@ -92,7 +98,7 @@ def update_scene(state):
     pl.show_axes()      # 重新显示坐标轴
 
     # 读取当前参数
-    max_r = float(getattr(state, "range", 10000.0))
+    max_r = float(getattr(state, "range", 1000.0))
     btm = float(getattr(state, "bottom_depth", 200.0))
     src_d = float(getattr(state, "source_depth", 50.0))
     rcv_d = float(getattr(state, "receiver_depth", 80.0))
@@ -107,7 +113,7 @@ def update_scene(state):
 
     # ----- 2. 声源标记 (红色球体 + 标签) -----
     sc = [0, 0, -src_d]         # 假设声源在 X=0, Y=0 位置
-    pl.add_mesh(pv.Sphere(center=sc, radius=max_r*0.01), color="#ff1744", pickable=False)
+    pl.add_mesh(pv.Sphere(center=sc, radius=10), color="#ff1744", pickable=False)
     sl = pv.PolyData(sc)        # 创建点数据用于标签
     sl["l"] = ["Src"]           # 添加标签文本
     pl.add_point_labels(sl, "l", point_size=0, font_size=11, text_color="#ff1744", shape=None, pickable=False)
@@ -115,7 +121,7 @@ def update_scene(state):
     # ----- 3. 接收器标记 (蓝色球体 + 标签) -----
     br = math.radians(bearing)
     rc = [max_r * math.cos(br), max_r * math.sin(br), -rcv_d]
-    pl.add_mesh(pv.Sphere(center=rc, radius=max_r*0.01), color="#2979ff", pickable=False)
+    pl.add_mesh(pv.Sphere(center=rc, radius=10), color="#2979ff", pickable=False)
     rl = pv.PolyData(rc)
     rl["l"] = ["Rcv"]
     pl.add_point_labels(rl, "l", point_size=0, font_size=11, text_color="#2979ff", shape=None, pickable=False)
@@ -175,13 +181,6 @@ def update_scene(state):
             except Exception as e:
                 print(f"[Scene] TL 1D error: {e}")
 
-    # ----- 6. 设置相机视角 -----
-    # 相机位置：从斜上方观察，焦点在场景中心偏下
-    pl.camera_position = [
-        (max_r*1.5, max_r*1.2, btm*0.5),       # 相机位置 (x, y, z)
-        (max_r/2, 0, -btm/2),                  # 焦点 (场景中心)
-        (0, 0, 1)                              # 上方向 (Z 轴向上)
-    ]
     # 触发本地渲染
     pl.render()
     if _VIEW is not None:
