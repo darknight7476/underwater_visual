@@ -10,6 +10,10 @@ Trame 前端入口 - 三栏布局
 """
 # ── 先创建 server 并锁定 client_type ──
 # Trame 支持 Vue2 和 Vue3，这里强制使用 Vue2 以确保与现有组件兼容
+import os, sys
+# 将项目根目录加入 Python 路径，以便导入 frontend 包
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from trame.app import get_server as _get_server
 server = _get_server()
 server.client_type = "vue2"
@@ -65,7 +69,17 @@ state.depth_grid = "[]"                 # 2D TL 深度坐标
 state.tl_2d = "[]"                      # 2D TL 场数据 (行优先展平)
 state.ssp_chart_src = ""                # SSP 图表的 Base64 图片源
 state.multipath_chart_src = ""          # 多径到达图的 Base64 图片源
+state.show_rays = True                  # 是否显示声线
+state.show_tl = True                    # 是否显示传播损失云图
 
+
+def on_show_toggle(**kwargs):
+    """
+    当 show_rays / show_tl 开关变化时重新渲染 3D 场景
+    """
+    update_scene(state)
+state.change("show_rays")(on_show_toggle)
+state.change("show_tl")(on_show_toggle)
 
 def on_run():
     """
@@ -118,35 +132,68 @@ def on_data_update(data: dict):
     :return:
     """
     import json
-    # 更新各类数据 (如果字段存在)
-    if "tl" in data: state.tl_data = json.dumps(data["tl"])
-    if "range_grid" in data: state.tl_x = json.dumps(data["range_grid"])
+    # # 更新各类数据 (如果字段存在)
+    # if "tl" in data: state.tl_data = json.dumps(data["tl"])
+    # if "range_grid" in data: state.tl_x = json.dumps(data["range_grid"])
+    #
+    # # 2D TL 场 (新字段)
+    # if "depth_grid" in data: state.depth_grid = json.dumps(data["depth_grid"])
+    # if "tl_2d" in data: state.tl_2d = json.dumps(data["tl_2d"])
+    #
+    # # 本征声线 (限制数量避免前端卡顿)
+    # if "eigenray_delays" in data:
+    #     delays = data["eigenray_delays"]
+    #     state.eigen_delays = json.dumps(delays)
+    # if "eigenray_amps" in data:
+    #     amps = data["eigenray_amps"]
+    #     state.eigen_amps = json.dumps(amps)
+    #
+    # if "rays" in data: state.ray_data = json.dumps(data["rays"])
+    #
+    # # 更新仿真状态为完成
+    # state.sim_status = "done"
+    #
+    # # 根据最新数据生成 SSP 和多径到达的静态图表 (Base64 PNG)
+    # state.ssp_chart_src = build_ssp_chart_src(state)
+    # state.multipath_chart_src = build_multipath_chart_src(state)
+    #
+    # # 一次性标记所有变更的状态为脏，触发前端重新渲染
+    # # sim_status 变化会触发 on_sim_status_change 在主线程更新 3D 场景
+    # # state.dirty("tl_data|tl_x|depth_grid|tl_2d|ray_data|eigen_delays|eigen_amps|sim_status|ssp_chart_src|multipath_chart_src")
+    # update_scene(state)
 
-    # 2D TL 场 (新字段)
-    if "depth_grid" in data: state.depth_grid = json.dumps(data["depth_grid"])
-    if "tl_2d" in data: state.tl_2d = json.dumps(data["tl_2d"])
+    # 构建要更新的字段字典
+    updates = {}
 
-    # 本征声线 (限制数量避免前端卡顿)
+    # 条件添加各数据字段
+    if "tl" in data:
+        updates["tl_data"] = json.dumps(data["tl"])
+    if "range_grid" in data:
+        updates["tl_x"] = json.dumps(data["range_grid"])
+    if "depth_grid" in data:
+        updates["depth_grid"] = json.dumps(data["depth_grid"])
+    if "tl_2d" in data:
+        updates["tl_2d"] = json.dumps(data["tl_2d"])
     if "eigenray_delays" in data:
-        delays = data["eigenray_delays"]
-        state.eigen_delays = json.dumps(delays)
+        updates["eigen_delays"] = json.dumps(data["eigenray_delays"])
     if "eigenray_amps" in data:
-        amps = data["eigenray_amps"]
-        state.eigen_amps = json.dumps(amps)
+        updates["eigen_amps"] = json.dumps(data["eigenray_amps"])
+    if "rays" in data:
+        updates["ray_data"] = json.dumps(data["rays"])
 
-    if "rays" in data: state.ray_data = json.dumps(data["rays"])
+    # 固定更新仿真状态
+    updates["sim_status"] = "done"
 
-    # 更新仿真状态为完成
-    state.sim_status = "done"
+    state.update(updates)
+    fig = {}
+    # 生成图表（注意：这两个函数内部可能需要读取当前的 state 值，因此应在 update 之前调用）
+    fig["ssp_chart_src"] = build_ssp_chart_src(state)
+    fig["multipath_chart_src"] = build_multipath_chart_src(state)
 
-    # 根据最新数据生成 SSP 和多径到达的静态图表 (Base64 PNG)
-    state.ssp_chart_src = build_ssp_chart_src(state)
-    state.multipath_chart_src = build_multipath_chart_src(state)
-
-    # 一次性标记所有变更的状态为脏，触发前端重新渲染
-    state.dirty("tl_data|tl_x|depth_grid|tl_2d|ray_data|eigen_delays|eigen_amps|sim_status|ssp_chart_src|multipath_chart_src")
-
-    # 更新 3D 场景 (使用最新的射线和传播损失数据)
+    # 一次性批量更新所有字段，自动标记脏
+    state.update(fig)
+    state.flush()
+    # 更新 3D 场景（需确保其内部不再修改 ssp_chart_src 等字段，否则会覆盖）
     update_scene(state)
 ctrl.on_data_update = on_data_update        # 注册到控制器，供 Redis 订阅模块调用
 

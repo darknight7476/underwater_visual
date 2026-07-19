@@ -6,12 +6,14 @@ PyVista 3D 全空间渲染
 将渲染窗口实时推送到前端 Web 界面。
 包含：海底表面、声源/接收器标记、射线路径、传播损失 (TL) 云图。
 """
-
+import gc
 import json
 import math
 import numpy as np
 import pyvista as pv
 from trame.widgets.vtk import VtkRemoteView
+
+from frontend.charts import build_ssp_chart_src, build_multipath_chart_src
 
 # 全局状态：PyVista 绘图器、远程视图对象、初始化标志
 _PLOTTER = None
@@ -28,6 +30,7 @@ def get_plotter():
     if _PLOTTER is None:
         _PLOTTER = pv.Plotter(off_screen=True, window_size=[800, 600])
         _PLOTTER.background_color = "#1a1a2e"            # 深蓝色背景
+
     return _PLOTTER
 
 def build_scene(state, ctrl):
@@ -65,8 +68,10 @@ def build_scene(state, ctrl):
             pl.add_mesh(surf, color=col, opacity=op, pickable=False)
         _INIT = True
 
+
     # 创建 VtkRemoteView，将渲染窗口与前端 Web 视图关联
-    _VIEW = VtkRemoteView(pl.ren_win)
+    if _VIEW is None:
+        _VIEW = VtkRemoteView(pl.ren_win)
     return _VIEW
 
 def update_scene(state):
@@ -83,6 +88,7 @@ def update_scene(state):
     # 清空所有绘制的对象 (包括之前添加的网格)
     pl.renderer.RemoveAllViewProps()
     pl.clear()          # 清空所有网格和演员
+    gc.collect()
     pl.show_axes()      # 重新显示坐标轴
 
     # 读取当前参数
@@ -116,7 +122,8 @@ def update_scene(state):
 
 
     # ----- 4. 射线路径 (三维曲线) -----
-    if hasattr(state, "ray_data") and state.ray_data and state.ray_data != "[]":
+    show_rays = getattr(state, "show_rays", True)
+    if show_rays and hasattr(state, "ray_data") and state.ray_data and state.ray_data != "[]":
         try:
             raw = json.loads(state.ray_data)
             if len(raw) >= 3:
@@ -134,37 +141,39 @@ def update_scene(state):
             print(f"[Scene] ray error: {e}")
 
     # ----- 5. 传播损失 (TL) 云图 -----
-    # 优先使用 2D TL (depth_grid + tl_2d), 回退到 1D (tl_x + tl_data)
-    tl_ok = False
-    if (hasattr(state, "tl_2d") and state.tl_2d and state.tl_2d != "[]"
-            and hasattr(state, "depth_grid") and state.depth_grid and state.depth_grid != "[]"):
-        try:
-            tl_2d = np.array(json.loads(state.tl_2d), dtype=float)
-            depth_arr = np.array(json.loads(state.depth_grid), dtype=float)
-            rng_arr = np.array(json.loads(state.tl_x), dtype=float) if (state.tl_x and state.tl_x != "[]") else np.array([])
-            if len(depth_arr) > 0 and len(rng_arr) > 0 and tl_2d.size == len(depth_arr) * len(rng_arr):
-                nz, nx = len(depth_arr), len(rng_arr)
-                tl_2d = tl_2d.reshape(nz, nx)
-                X, Z = np.meshgrid(rng_arr, -depth_arr)
-                grid = pv.StructuredGrid(X, np.zeros_like(X), Z)
-                grid["TL (dB)"] = tl_2d.ravel(order="F")
-                pl.add_mesh(grid, scalars="TL (dB)", cmap="jet",
-                            opacity=0.3, show_scalar_bar=True, pickable=False)
-                tl_ok = True
-        except Exception as e:
-            print(f"[Scene] TL 2D error: {e}")
+    show_tl = getattr(state, "show_tl", True)
+    if show_tl:
+        # 优先使用 2D TL (depth_grid + tl_2d), 回退到 1D (tl_x + tl_data)
+        tl_ok = False
+        if (hasattr(state, "tl_2d") and state.tl_2d and state.tl_2d != "[]"
+                and hasattr(state, "depth_grid") and state.depth_grid and state.depth_grid != "[]"):
+            try:
+                tl_2d = np.array(json.loads(state.tl_2d), dtype=float)
+                depth_arr = np.array(json.loads(state.depth_grid), dtype=float)
+                rng_arr = np.array(json.loads(state.tl_x), dtype=float) if (state.tl_x and state.tl_x != "[]") else np.array([])
+                if len(depth_arr) > 0 and len(rng_arr) > 0 and tl_2d.size == len(depth_arr) * len(rng_arr):
+                    nz, nx = len(depth_arr), len(rng_arr)
+                    tl_2d = tl_2d.reshape(nz, nx)
+                    X, Z = np.meshgrid(rng_arr, -depth_arr)
+                    grid = pv.StructuredGrid(X, np.zeros_like(X), Z)
+                    grid["TL (dB)"] = tl_2d.ravel(order="F")
+                    pl.add_mesh(grid, scalars="TL (dB)", cmap="jet",
+                                opacity=0.3, show_scalar_bar=True, pickable=False)
+                    tl_ok = True
+            except Exception as e:
+                print(f"[Scene] TL 2D error: {e}")
 
-    # 回退: 1D TL 沿深度平铺 (旧格式兼容)
-    if not tl_ok and hasattr(state, "tl_x") and state.tl_x and state.tl_x != "[]" and len(tl_list) > 0:
-        try:
-            x = np.array(json.loads(state.tl_x))
-            y = np.linspace(0, btm, 20)
-            X, Z = np.meshgrid(x, -y)
-            grid = pv.StructuredGrid(X, np.zeros_like(X), Z)
-            grid["TL (dB)"] = np.tile(np.array(tl_list), (20, 1)).ravel(order="F")
-            pl.add_mesh(grid, scalars="TL (dB)", cmap="jet", opacity=0.3, show_scalar_bar=True, pickable=False)
-        except Exception as e:
-            print(f"[Scene] TL 1D error: {e}")
+        # 回退: 1D TL 沿深度平铺 (旧格式兼容)
+        if not tl_ok and hasattr(state, "tl_x") and state.tl_x and state.tl_x != "[]" and len(tl_list) > 0:
+            try:
+                x = np.array(json.loads(state.tl_x))
+                y = np.linspace(0, btm, 20)
+                X, Z = np.meshgrid(x, -y)
+                grid = pv.StructuredGrid(X, np.zeros_like(X), Z)
+                grid["TL (dB)"] = np.tile(np.array(tl_list), (20, 1)).ravel(order="F")
+                pl.add_mesh(grid, scalars="TL (dB)", cmap="jet", opacity=0.3, show_scalar_bar=True, pickable=False)
+            except Exception as e:
+                print(f"[Scene] TL 1D error: {e}")
 
     # ----- 6. 设置相机视角 -----
     # 相机位置：从斜上方观察，焦点在场景中心偏下
@@ -173,5 +182,7 @@ def update_scene(state):
         (max_r/2, 0, -btm/2),                  # 焦点 (场景中心)
         (0, 0, 1)                              # 上方向 (Z 轴向上)
     ]
-    # 触发渲染，更新远程视图
+    # 触发本地渲染
     pl.render()
+    if _VIEW is not None:
+        _VIEW.update()

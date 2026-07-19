@@ -165,6 +165,25 @@ def build_signal_panel(state, ctrl):
             dense=True,
             classes="mb-2"
         )
+        # ---- 3D 显示选项 ----
+        vuetify.VCardTitle("3D 显示选项", classes="text-h6 mt-2")
+
+        vuetify.VSwitch(
+            label="声线 (Rays)",
+            v_model=("show_rays", True),
+            dense=True,
+            classes="mb-1",
+            color="primary"
+        )
+
+        vuetify.VSwitch(
+            label="传播损失 (TL)",
+            v_model=("show_tl", True),
+            dense=True,
+            classes="mb-3",
+            color="primary"
+        )
+
         # 分隔线
         vuetify.VDivider(classes="mb-3")
 
