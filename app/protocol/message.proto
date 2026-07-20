@@ -42,6 +42,9 @@ message SimulationResult {
   int32 dimension = 11;               // 3 = 三维空间
   repeated double depth_grid = 12;     // 2D TL 深度坐标 (m)
   repeated double tl_2d = 13;          // 2D TL 场, 行优先 [depth0_r0,depth0_r1,...,depth1_r0,...]
+  repeated double ir_depths = 14;      // 多径冲激响应深度坐标 (m)
+  repeated double ir_delays = 15;      // 多径冲激响应时延网格 (s)
+  repeated double ir_grid = 16;        // 多径冲激响应幅度网格, 行优先 [depth0_delay0, depth0_delay1, ...]
 }
 
 message StatusUpdate {

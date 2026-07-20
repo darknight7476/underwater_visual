@@ -85,7 +85,10 @@ def start_redis_subscriber(server):
                                     "tl_2d": list(res.tl_2d),
                                     "eigenray_delays": list(res.eigenray_delays),
                                     "eigenray_amps": list(res.eigenray_amps),
-                                    "rays": list(res.rays)
+                                    "rays": list(res.rays),
+                                    "ir_depths": list(res.ir_depths),
+                                    "ir_delays": list(res.ir_delays),
+                                    "ir_grid": list(res.ir_grid),
                                 }
 
                                 # 调用在主 app 中注册的回调，更新 Trame state

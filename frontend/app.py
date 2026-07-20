@@ -23,7 +23,7 @@ from trame.ui.vuetify import VAppLayout           # Vuetify 风格的布局
 from trame.widgets import vuetify, html           # 界面元素
 from frontend.signal_panel import build_signal_panel        # 左侧信号控制面板
 from frontend.scene import build_scene, update_scene        # 中间场景可视化 (构建与更新)
-from frontend.charts import build_ssp_chart_src, build_multipath_chart_src      # 生成图表 Base64 数据
+from frontend.charts import build_ssp_chart_src, build_multipath_chart_src, build_ir_heatmap_chart_src      # 生成图表 Base64 数据
 from frontend.redis_hook import start_redis_subscriber      # 启动 Redis 订阅线程
 
 # 获取状态和控制器对象
@@ -65,10 +65,14 @@ state.tl_x = "[]"                       # 距离网格 (JSON 字符串)
 state.ray_data = "[]"                   # 射线轨迹数据 (JSON 字符串)
 state.eigen_delays = "[]"               # 特征声线时延
 state.eigen_amps = "[]"                 # 特征声线幅度
+state.ir_depths = "[]"                  # IR 热力图深度坐标
+state.ir_delays = "[]"                  # IR 热力图时延网格
+state.ir_grid = "[]"                    # IR 热力图幅度网格
 state.depth_grid = "[]"                 # 2D TL 深度坐标
 state.tl_2d = "[]"                      # 2D TL 场数据 (行优先展平)
 state.ssp_chart_src = ""                # SSP 图表的 Base64 图片源
 state.multipath_chart_src = ""          # 多径到达图的 Base64 图片源
+state.ir_heatmap_src = ""               # 多径冲激响应热力图的 Base64 图片源
 state.show_rays = True                  # 是否显示声线
 state.show_tl = True                    # 是否显示传播损失云图
 
@@ -180,15 +184,22 @@ def on_data_update(data: dict):
         updates["eigen_amps"] = json.dumps(data["eigenray_amps"])
     if "rays" in data:
         updates["ray_data"] = json.dumps(data["rays"])
+    if "ir_depths" in data and data["ir_depths"]:
+        updates["ir_depths"] = json.dumps(data["ir_depths"])
+    if "ir_delays" in data and data["ir_delays"]:
+        updates["ir_delays"] = json.dumps(data["ir_delays"])
+    if "ir_grid" in data and data["ir_grid"]:
+        updates["ir_grid"] = json.dumps(data["ir_grid"])
 
     # 固定更新仿真状态
     updates["sim_status"] = "done"
 
     state.update(updates)
     fig = {}
-    # 生成图表（注意：这两个函数内部可能需要读取当前的 state 值，因此应在 update 之前调用）
+    # 生成图表（注意：这些函数内部可能需要读取当前的 state 值，因此应在 update 之前调用）
     fig["ssp_chart_src"] = build_ssp_chart_src(state)
     fig["multipath_chart_src"] = build_multipath_chart_src(state)
+    fig["ir_heatmap_src"] = build_ir_heatmap_chart_src(state)
 
     # 一次性批量更新所有字段，自动标记脏
     state.update(fig)
@@ -224,6 +235,8 @@ with VAppLayout(server, full_height=True) as layout:
                     html.Img(v_bind_src=("ssp_chart_src", ""), style="width:100%;max-height:200px;")
                     html.Div("Multipath Arrival", classes="text-body-2 mt-3 mb-1")
                     html.Img(v_bind_src=("multipath_chart_src", ""), style="width:100%;max-height:150px;")
+                    html.Div("IR Heatmap (depth × delay)", classes="text-body-2 mt-3 mb-1")
+                    html.Img(v_bind_src=("ir_heatmap_src", ""), style="width:100%;max-height:280px;")
 
 
 

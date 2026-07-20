@@ -111,10 +111,78 @@ def build_multipath_chart_src(state):
                                               basefmt="gray")
     plt.setp(stemlines, linewidth=1.2)
     plt.setp(markerline, markersize=4)
-    # 叠加包络连线，直观显示时间扩散
-    ax.plot(delays, amps, color="#ff6f00", linewidth=1.0, marker="o", markersize=3, alpha=0.5)
+    # 叠加包络连线（自适应分桶取峰值，解决远距离多径密集导致的线条杂乱）
+    n_pts = len(delays)
+    total_span = delays[-1] - delays[0]
+    if n_pts >= 8 and total_span > 0:
+        # 桶宽自适应：约 total_span/80，限制在 [0.5ms, 5ms]
+        bin_width = max(0.0005, min(0.005, total_span / 80))
+        n_bins = max(8, min(120, int(total_span / bin_width) + 1))
+        edges = np.linspace(delays[0], delays[-1] + 1e-12, n_bins + 1)
+        bin_centers = (edges[:-1] + edges[1:]) / 2
+        bin_peaks = np.zeros(n_bins)
+        for i in range(n_bins):
+            mask = (np.array(delays) >= edges[i]) & (np.array(delays) < edges[i + 1])
+            if np.any(mask):
+                bin_peaks[i] = np.max(np.array(amps)[mask])
+        valid = bin_peaks > 0
+        if np.any(valid):
+            ax.plot(bin_centers[valid], bin_peaks[valid],
+                    color="#ff6f00", linewidth=1.0, alpha=0.6)
+    else:
+        ax.plot(delays, amps, color="#ff6f00", linewidth=1.0,
+                marker="o", markersize=3, alpha=0.5)
     ax.set_xlabel("Relative delay (s)"); ax.set_ylabel("Amplitude")
     ax.set_title("Multipath Arrival", pad=8)
     ax.margins(x=0.05)  # x轴左右留5%边距，避免原点与y轴重叠
+    fig.tight_layout()
+    return _fig_to_src(fig)
+
+def build_ir_heatmap_chart_src(state):
+    """
+    根据 state 中 ir_depths / ir_delays / ir_grid 绘制多径冲激响应热力图。
+    热力图以深度为 Y 轴、时延为 X 轴、颜色表示归一化幅度，
+    直观显示接收器处全深度范围内的多径到达结构。
+
+    :param state: Trame 的状态对象
+    :return: Base64 图片源字符串，若无有效数据则返回空字符串
+    """
+    import json
+
+    ir_depths = json.loads(state.ir_depths) if getattr(state, "ir_depths", None) and state.ir_depths != "[]" else []
+    ir_delays = json.loads(state.ir_delays) if getattr(state, "ir_delays", None) and state.ir_delays != "[]" else []
+    ir_grid = json.loads(state.ir_grid) if getattr(state, "ir_grid", None) and state.ir_grid != "[]" else []
+
+    if not ir_depths or not ir_delays or not ir_grid:
+        return ""
+
+    n_depths = len(ir_depths)
+    n_delays = len(ir_delays)
+    if len(ir_grid) != n_depths * n_delays:
+        return ""
+
+    # Reshape 1-D grid back to 2-D
+    grid_2d = np.array(ir_grid).reshape(n_depths, n_delays)
+
+    # 转为相对时延（减去最小值）
+    t0 = ir_delays[0]
+    ir_delays = [d - t0 for d in ir_delays]
+
+    fig, ax = plt.subplots(figsize=(4.5, 3.5))
+    # pcolormesh with reversed y-axis (0 at top = surface)
+    X, Y = np.meshgrid(ir_delays, ir_depths)
+    # PowerNorm gamma < 1 拉伸低幅度区域，让稀疏的非零值更明显
+    from matplotlib.colors import PowerNorm
+    pc = ax.pcolormesh(X, Y, grid_2d, shading="auto",
+                       cmap="YlOrRd",
+                       norm=PowerNorm(gamma=0.4, vmin=0, vmax=1))
+    ax.invert_yaxis()
+    ax.set_xlabel("Relative delay (s)"); ax.set_ylabel("Depth (m)")
+    ax.set_title("Multipath IR (depth × delay)", pad=8)
+
+    # Colour bar
+    cbar = fig.colorbar(pc, ax=ax, pad=0.02, shrink=0.85)
+    cbar.set_label("Norm. amplitude")
+
     fig.tight_layout()
     return _fig_to_src(fig)

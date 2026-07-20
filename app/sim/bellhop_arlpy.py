@@ -175,6 +175,83 @@ class BellhopArlpySimulator:
                   f"(delays={len(delays)}, amps={len(amps)})")
         return delays, amps
 
+    def _compute_ir_grid(self, req, depth_grid, rx_range) -> tuple:
+        """Compute depth-resolved impulse response at the receiver range.
+
+        Creates a vertical receiver array across *depth_grid* and calls
+        Bellhop once to get eigenray arrivals at every depth.  Arrivals
+        are binned onto a regular time-delay grid and normalised to [0, 1].
+
+        Returns
+        -------
+        (depths, delays, grid)
+            depths  — list of depth coordinates (same as *depth_grid*)
+            delays  — uniform delay grid (s)
+            grid    — flattened 2-D array, row-major (depth × delay)
+        or three empty lists on failure.
+        """
+        import arlpy.uwapm as uwapm
+
+        try:
+            env_ir = self._build_env(req,
+                                    rx_depth=depth_grid,
+                                    rx_range=rx_range)
+            arr_res = uwapm.compute_arrivals(env_ir)
+            if arr_res is None or len(arr_res) == 0:
+                return [], [], []
+            if "rx_depth" not in arr_res.columns:
+                return [], [], []
+
+            # Global min / max delay across all depths (use real part)
+            delays_all = np.real(arr_res["time_of_arrival"].values)
+            delays_all = delays_all[np.isfinite(delays_all)]
+            if len(delays_all) == 0:
+                return [], [], []
+            t_min, t_max = float(delays_all.min()), float(delays_all.max())
+            if t_max <= t_min:
+                t_max = t_min + 0.1
+
+            # 自适应时延网格点数：根据实际到达间隔中位数确定
+            unique_delays = np.unique(delays_all)
+            if len(unique_delays) > 1:
+                gaps = np.diff(np.sort(unique_delays))
+                median_gap = float(np.median(gaps))
+                if median_gap > 0:
+                    n_delay_bins = max(50, min(400,
+                        int((t_max - t_min) / median_gap * 2)))
+                else:
+                    n_delay_bins = 100
+            else:
+                n_delay_bins = 50
+
+            delay_grid = np.linspace(t_min, t_max, n_delay_bins)
+            n_depths = len(depth_grid)
+            ir_matrix = np.zeros((n_depths, n_delay_bins))
+
+            for i, depth in enumerate(depth_grid):
+                mask = np.abs(arr_res["rx_depth"].values -
+                              float(depth)) < 0.5
+                rows = arr_res[mask]
+                for _, row in rows.iterrows():
+                    delay = float(np.real(row["time_of_arrival"]))
+                    amp = abs(complex(row["arrival_amplitude"]))
+                    if not np.isfinite(delay) or not np.isfinite(amp):
+                        continue
+                    j = int(np.argmin(np.abs(delay_grid - delay)))
+                    ir_matrix[i, j] += amp
+
+            max_val = ir_matrix.max()
+            if max_val > 0:
+                ir_matrix = ir_matrix / max_val
+
+            return (depth_grid.tolist(),
+                    delay_grid.tolist(),
+                    ir_matrix.ravel(order="C").tolist())
+
+        except Exception as e:
+            print(f"[BellhopArlpy] _compute_ir_grid warning: {e}")
+            return [], [], []
+
     # ------------------------------------------------------------------
     #  Main entry point (async, conforming to SimRegistry contract)
     # ------------------------------------------------------------------
@@ -205,7 +282,7 @@ class BellhopArlpySimulator:
 
         # ---- build environments ----------------------------------------
         try:
-            # TL grid: 深度方向每10m一个点，距离方向每50m一个点
+            # TL grid: 深度方向每5m一个点，距离方向每10m一个点
             n_depth = max(2, int(bot_d / 5) + 1)
             n_range = max(2, int(max_r / 10) + 1)
             depth_grid = np.linspace(0, bot_d, n_depth)
@@ -215,6 +292,13 @@ class BellhopArlpySimulator:
                                      rx_range=range_grid_pts)
             # Arrivals / rays: single receiver position
             env_arr = self._build_env(req)
+
+            # IR vertical array: up to 40 depths for heatmap
+            ir_n_depth = n_depth
+            ir_depth_grid = np.linspace(0, bot_d, ir_n_depth)
+            env_ir = self._build_env(req,
+                                     rx_depth=ir_depth_grid,
+                                     rx_range=max_r)
         except Exception as exc:
             return self._error_result(sim_id,
                                       f"Environment creation failed: {exc}")
@@ -234,14 +318,18 @@ class BellhopArlpySimulator:
                 return await asyncio.to_thread(
                     uwapm.compute_rays, env_arr)
 
-            tl_res, arr_res, ray_res = await asyncio.wait_for(
-                asyncio.gather(_tl(), _arrivals(), _rays(),
+            async def _ir():
+                return await asyncio.to_thread(
+                    uwapm.compute_arrivals, env_ir)
+
+            tl_res, arr_res, ray_res, ir_res = await asyncio.wait_for(
+                asyncio.gather(_tl(), _arrivals(), _rays(), _ir(),
                                return_exceptions=True),
                 timeout=self.timeout,
             )
 
             for name, val in [("TL", tl_res), ("Arrivals", arr_res),
-                              ("Rays", ray_res)]:
+                              ("Rays", ray_res), ("IR", ir_res)]:
                 if isinstance(val, Exception):
                     raise RuntimeError(f"{name}: {val}")
                 if val is None:
@@ -265,6 +353,19 @@ class BellhopArlpySimulator:
         ray_xyz = self._parse_rays(ray_res, ch.bearing)
         delays, amps = self._parse_arrivals(arr_res)
 
+        # ---- IR grid (depth-resolved impulse response) ------------------
+        ir_depths, ir_delays, ir_grid = [], [], []
+        if not isinstance(ir_res, Exception) and ir_res is not None:
+            try:
+                # Re-bin arrivals from the vertical-array env onto grid
+                ir_depths, ir_delays, ir_grid = self._compute_ir_grid(
+                    req, ir_depth_grid, max_r)
+                if ir_depths:
+                    print(f"[BellhopArlpy] IR grid: "
+                          f"{len(ir_depths)} depths × {len(ir_delays)} delays")
+            except Exception as e:
+                print(f"[BellhopArlpy] IR grid parse warning: {e}")
+
         # ---- build protobuf result -------------------------------------
         result = pb.SimulationResult()
         result.id = sim_id
@@ -286,9 +387,14 @@ class BellhopArlpySimulator:
         if delays:
             result.eigenray_delays.extend(delays)
             result.eigenray_amps.extend(amps)
+        if ir_depths:
+            result.ir_depths.extend(ir_depths)
+            result.ir_delays.extend(ir_delays)
+            result.ir_grid.extend(ir_grid)
 
         print(f"[BellhopArlpy] done: {len(ray_xyz) // 3} ray pts, "
-              f"{len(delays)} eigenrays, {len(tl_2d)} TL pts")
+              f"{len(delays)} eigenrays, {len(tl_2d)} TL pts"
+              f"{', IR ' + str(len(ir_depths)) + ' depths' if ir_depths else ''}")
         return result
 
     # ------------------------------------------------------------------

@@ -72,7 +72,10 @@ async def get_result(sim_id: str):
                 "depth_grid": list(res.depth_grid),
                 "tl_2d": list(res.tl_2d),
                 "eigenray_delays": list(res.eigenray_delays),
-                "eigenray_amps": list(res.eigenray_amps)
+                "eigenray_amps": list(res.eigenray_amps),
+                "ir_depths": list(res.ir_depths),
+                "ir_delays": list(res.ir_delays),
+                "ir_grid": list(res.ir_grid),
             }
 
     # 遍历完所有消息仍未找到匹配
