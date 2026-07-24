@@ -104,11 +104,11 @@ def update_scene(state):
     rcv_d = float(getattr(state, "receiver_depth", 80.0))
     bearing = float(getattr(state, "bearing", 0.0))
     tl_list = json.loads(state.tl_data) if state.tl_data and state.tl_data != "[]" else []
-    sz = max_r * 0.15       # 平面半宽
 
     # ----- 1. 添加海面和海底平面 -----
+    br = math.radians(bearing)
     for zpos, col, op in [(0, "#87ceeb", 0.15), (-btm, "#4a6741", 0.4)]:
-        surf = pv.Plane(center=(max_r/2, 0, zpos), i_size=max_r, j_size=sz*2, direction=(0, 0, 1))
+        surf = pv.Plane(center=(0, 0, zpos), i_size=max_r * 2, j_size=max_r * 2, direction=(0, 0, 1))
         pl.add_mesh(surf, color=col, opacity=op, pickable=False)
 
     # ----- 2. 声源标记 (红色球体 + 标签) -----
@@ -127,22 +127,75 @@ def update_scene(state):
     pl.add_point_labels(rl, "l", point_size=0, font_size=11, text_color="#2979ff", shape=None, pickable=False)
 
 
-    # ----- 4. 射线路径 (三维曲线) -----
+    # ----- 4. 射线路径 (按传播损失透明化) -----
     show_rays = getattr(state, "show_rays", True)
     if show_rays and hasattr(state, "ray_data") and state.ray_data and state.ray_data != "[]":
         try:
             raw = json.loads(state.ray_data)
             if len(raw) >= 3:
-                n = len(raw) // 3
-                pts = np.array(raw, dtype=float).reshape(n, 3)
-                # 分批添加，避免单条线路过大导致卡顿（每批最多 3000 个点）
-                chunk = 3000
-                for start in range(0, n - 1, chunk):
-                    end = min(start + chunk, n)
-                    seg = pts[start:end]
-                    if len(seg) < 2:
-                        continue
-                    pl.add_mesh(pv.lines_from_points(seg), color="#00ff88", line_width=0.6, opacity=0.3, pickable=False)
+                pts = np.array(raw, dtype=float).reshape(-1, 3)
+
+                # 加载 TL 网格用于插值
+                tl_grid = rng_arr = depth_arr = None
+                if (hasattr(state, "tl_2d") and state.tl_2d and state.tl_2d != "[]"
+                        and hasattr(state, "depth_grid") and state.depth_grid and state.depth_grid != "[]"
+                        and hasattr(state, "tl_x") and state.tl_x and state.tl_x != "[]"):
+                    try:
+                        tlg = np.array(json.loads(state.tl_2d), dtype=float)
+                        da = np.array(json.loads(state.depth_grid), dtype=float)
+                        ra = np.array(json.loads(state.tl_x), dtype=float)
+                        if len(da) > 0 and len(ra) > 0 and tlg.size == len(da) * len(ra):
+                            tl_grid = tlg.reshape(len(da), len(ra))
+                            rng_arr = ra
+                            depth_arr = da
+                    except Exception:
+                        pass
+
+                # 检测声线分界：每条声线起点在原点附近（< 5m）
+                origin_dist = np.sqrt(pts[:, 0]**2 + pts[:, 1]**2)
+                ray_start_idx = np.where(origin_dist < 5.0)[0]
+                if len(ray_start_idx) == 0:
+                    ray_start_idx = np.array([0])
+
+                # 分批处理声线（每批最多 30 条），避免单帧开销过大
+                RAY_BATCH = 3000
+                for batch_start in range(0, len(ray_start_idx), RAY_BATCH):
+                    batch_end = min(batch_start + RAY_BATCH, len(ray_start_idx))
+                    for ri in range(batch_start, batch_end):
+                        si = ray_start_idx[ri]
+                        ei = ray_start_idx[ri + 1] if ri + 1 < len(ray_start_idx) else len(pts)
+                        seg = pts[si:ei]
+                        if len(seg) < 2:
+                            continue
+
+                        ranges = np.sqrt(seg[:, 0]**2 + seg[:, 1]**2)
+                        depths = -seg[:, 2]  # z up → positive depth down
+
+                        if tl_grid is not None and ranges[-1] <= rng_arr[-1]:
+                            # 最近邻插值 TL
+                            ir = np.clip(np.searchsorted(rng_arr, ranges), 0, len(rng_arr) - 1)
+                            iz = np.clip(np.searchsorted(depth_arr, depths), 0, len(depth_arr) - 1)
+                            tl_vals = tl_grid[iz, ir]
+                            tl_vals = np.clip(tl_vals, 0, 120)
+
+                            # RGBA: 透明度随 TL 升高而降低
+                            alpha = np.clip(1.0 - tl_vals / 120.0, 0.0, 1.0)
+                            rgba = np.zeros((len(seg), 4), dtype=float)
+                            rgba[:, 0] = 0.1 * alpha
+                            rgba[:, 1] = alpha            # 绿色主通道
+                            rgba[:, 2] = 0.2 * alpha
+                            rgba[:, 3] = np.maximum(alpha, 0.05)  # 不完全消失
+
+                            line = pv.lines_from_points(seg)
+                            line["RGBA"] = rgba
+                            pl.add_mesh(line, scalars="RGBA", rgba=True,
+                                        line_width=0.8, pickable=False)
+                        else:
+                            # 无 TL 数据时统一半透明绿色
+                            line = pv.lines_from_points(seg)
+                            pl.add_mesh(line, color="#00ff88", line_width=0.6,
+                                        opacity=0.25, pickable=False)
+
         except Exception as e:
             print(f"[Scene] ray error: {e}")
 
@@ -160,8 +213,12 @@ def update_scene(state):
                 if len(depth_arr) > 0 and len(rng_arr) > 0 and tl_2d.size == len(depth_arr) * len(rng_arr):
                     nz, nx = len(depth_arr), len(rng_arr)
                     tl_2d = tl_2d.reshape(nz, nx)
+                    br = math.radians(bearing)
                     X, Z = np.meshgrid(rng_arr, -depth_arr)
-                    grid = pv.StructuredGrid(X, np.zeros_like(X), Z)
+                    # 按方位角旋转 TL 切片
+                    Xr = X * math.cos(br)
+                    Yr = X * math.sin(br)
+                    grid = pv.StructuredGrid(Xr, Yr, Z)
                     grid["TL (dB)"] = tl_2d.ravel(order="F")
                     pl.add_mesh(grid, scalars="TL (dB)", cmap="jet",
                                 opacity=0.3, show_scalar_bar=True, pickable=False)
