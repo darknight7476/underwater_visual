@@ -127,14 +127,20 @@ class BellhopArlpySimulator:
             return np.array([]), np.array([]), np.array([])
 
     def _parse_rays(self, ray_result: "pd.DataFrame",
-                    bearing_deg: float) -> list:
+                    bearing_deg: float) -> tuple:
         """Convert 2-D ray paths (range, depth) into 3-D (x, y, z) points.
 
-        The 2-D paths are rotated around the vertical axis by *bearing_deg*
-        to produce a 3-D fan.
+        Also returns per-ray metadata arrays in the same order as the
+        groups appear in the flat ``xyz`` array.
+
+        Returns (flat_xyz_list,
+                 ray_surf_bounces_list, ray_bot_bounces_list).
         """
         bearing = math.radians(bearing_deg)
         xyz = []
+        # ray_launch_angles = []
+        ray_surf_bounces = []
+        ray_bot_bounces = []
         try:
             cos_b = math.cos(bearing)
             sin_b = math.sin(bearing)
@@ -144,27 +150,36 @@ class BellhopArlpySimulator:
                     r = float(pt[0])
                     z = -float(pt[1])          # depth down → z up
                     xyz.extend([r * cos_b, r * sin_b, z])
+                # capture per-ray metadata from the ray DataFrame
+                # try:
+                #     ray_launch_angles.append(
+                #         round(float(row["angle_of_departure"]), 2))
+                # except Exception:
+                #     ray_launch_angles.append(0.0)
+                try:
+                    ray_surf_bounces.append(int(row["surface_bounces"]))
+                except Exception:
+                    ray_surf_bounces.append(0)
+                try:
+                    ray_bot_bounces.append(int(row["bottom_bounces"]))
+                except Exception:
+                    ray_bot_bounces.append(0)
         except Exception:
             pass
-        return xyz
+        return xyz, ray_surf_bounces, ray_bot_bounces
 
     def _parse_arrivals(self, arr_result: "pd.DataFrame") -> tuple:
         """Extract (delays, amplitudes) from the arrivals DataFrame.
 
-        Caps at MAX_ARRIVALS = 500 to protect the frontend chart.
-        Logs warnings for unexpected data but does not raise.
+        Returns (delays, amps).
         """
         delays, amps = [], []
         if arr_result is None or len(arr_result) == 0:
             return delays, amps
         try:
             for _, row in arr_result.iterrows():
-                # if len(delays) >= 500:
-                #     print(f"[BellhopArlpy] arrivals truncated at 500")
-                #     break
                 toa = row["time_of_arrival"]
                 amp = row["arrival_amplitude"]
-                # Guard against NaN / Inf
                 if not np.isfinite(toa):
                     continue
                 delays.append(round(float(np.real(toa)), 5))
@@ -305,10 +320,15 @@ class BellhopArlpySimulator:
 
         # ---- run Bellhop computations ----------------------------------
         try:
-            async def _tl():
+            async def _tl_inc():
                 return await asyncio.to_thread(
                     uwapm.compute_transmission_loss, env_tl,
                     mode=uwapm.incoherent)
+
+            async def _tl_coh():
+                return await asyncio.to_thread(
+                    uwapm.compute_transmission_loss, env_tl,
+                    mode=uwapm.coherent)
 
             async def _arrivals():
                 return await asyncio.to_thread(
@@ -322,13 +342,17 @@ class BellhopArlpySimulator:
                 return await asyncio.to_thread(
                     uwapm.compute_arrivals, env_ir)
 
-            tl_res, arr_res, ray_res, ir_res = await asyncio.wait_for(
-                asyncio.gather(_tl(), _arrivals(), _rays(), _ir(),
-                               return_exceptions=True),
-                timeout=self.timeout,
-            )
+            tl_inc_res, tl_coh_res, arr_res, ray_res, ir_res = \
+                await asyncio.wait_for(
+                    asyncio.gather(_tl_inc(), _tl_coh(), _arrivals(),
+                                   _rays(), _ir(),
+                                   return_exceptions=True),
+                    timeout=self.timeout,
+                )
 
-            for name, val in [("TL", tl_res), ("Arrivals", arr_res),
+            for name, val in [("TL(incoh)", tl_inc_res),
+                              ("TL(coh)", tl_coh_res),
+                              ("Arrivals", arr_res),
                               ("Rays", ray_res), ("IR", ir_res)]:
                 if isinstance(val, Exception):
                     raise RuntimeError(f"{name}: {val}")
@@ -345,12 +369,14 @@ class BellhopArlpySimulator:
             return self._error_result(sim_id, str(exc))
 
         # ---- parse results ---------------------------------------------
-        tl_rng, tl_depths, tl_2d = self._extract_tl_2d(tl_res)
+        tl_rng, tl_depths, tl_2d = self._extract_tl_2d(tl_inc_res)
+        _, _, tl_2d_coh = self._extract_tl_2d(tl_coh_res)
 
         # Fallback: 1-D TL at receiver depth for backward compat
         tl_1d = tl_2d[np.argmin(np.abs(tl_depths - rcv_d))] if len(tl_depths) > 0 else np.array([])
 
-        ray_xyz = self._parse_rays(ray_res, ch.bearing)
+        ray_xyz, ray_surf_bounces, ray_bot_bounces = \
+            self._parse_rays(ray_res, ch.bearing)
         delays, amps = self._parse_arrivals(arr_res)
 
         # ---- IR grid (depth-resolved impulse response) ------------------
@@ -375,18 +401,28 @@ class BellhopArlpySimulator:
         result.channel.CopyFrom(ch)
         result.created_at = time.time()
 
-        # 2-D TL grid
+        # 2-D TL grids (incoherent + coherent)
         if len(tl_rng) > 0 and len(tl_depths) > 0 and tl_2d.size > 0:
             result.range_grid.extend(np.round(tl_rng, 2).tolist())
             result.depth_grid.extend(np.round(tl_depths, 2).tolist())
             result.tl_2d.extend(np.round(tl_2d.ravel(order="C"), 2).tolist())
             # backward compat: 1-D TL at receiver depth
             result.tl.extend(np.round(tl_1d, 2).tolist())
+            if tl_2d_coh.size == tl_2d.size:
+                result.tl_2d_coherent.extend(
+                    np.round(tl_2d_coh.ravel(order="C"), 2).tolist())
         if ray_xyz:
             result.rays.extend(ray_xyz)
         if delays:
             result.eigenray_delays.extend(delays)
             result.eigenray_amps.extend(amps)
+            # debug: print(f"[BellhopArlpy] arrivals: {len(delays)} eigenrays, ...")
+        if ray_surf_bounces or ray_bot_bounces:
+            result.ray_surface_bounces.extend(ray_surf_bounces)
+            result.ray_bottom_bounces.extend(ray_bot_bounces)
+            # print(f"[BellhopArlpy] rays: {len(ray_launch_angles)} groups, "
+            #       f"angles sample={ray_launch_angles[:5]}, "
+            #       f"surf sample={ray_surf_bounces[:5]}")
         if ir_depths:
             result.ir_depths.extend(ir_depths)
             result.ir_delays.extend(ir_delays)
@@ -394,7 +430,8 @@ class BellhopArlpySimulator:
 
         print(f"[BellhopArlpy] done: {len(ray_xyz) // 3} ray pts, "
               f"{len(delays)} eigenrays, {len(tl_2d)} TL pts"
-              f"{', IR ' + str(len(ir_depths)) + ' depths' if ir_depths else ''}")
+              f"{', IR ' + str(len(ir_depths)) + ' depths' if ir_depths else ''}"
+              f"{', coherent' if tl_2d_coh.size == tl_2d.size else ''}")
         return result
 
     # ------------------------------------------------------------------

@@ -89,6 +89,10 @@ def start_redis_subscriber(server):
                                     "ir_depths": list(res.ir_depths),
                                     "ir_delays": list(res.ir_delays),
                                     "ir_grid": list(res.ir_grid),
+                                    "tl_2d_coherent": list(res.tl_2d_coherent),
+                                    # ── 声线参数筛选元数据 (v2026-07) ──
+                                    "ray_surface_bounces": list(res.ray_surface_bounces),
+                                    "ray_bottom_bounces": list(res.ray_bottom_bounces),
                                 }
 
                                 # 调用在主 app 中注册的回调，更新 Trame state

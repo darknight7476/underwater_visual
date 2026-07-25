@@ -69,21 +69,39 @@ state.ir_depths = "[]"                  # IR 热力图深度坐标
 state.ir_delays = "[]"                  # IR 热力图时延网格
 state.ir_grid = "[]"                    # IR 热力图幅度网格
 state.depth_grid = "[]"                 # 2D TL 深度坐标
-state.tl_2d = "[]"                      # 2D TL 场数据 (行优先展平)
+state.tl_2d = "[]"                      # 2D TL 场数据 (行优先展平，非相干)
+state.tl_2d_coherent = "[]"             # 2D 相干 TL 场数据
 state.ssp_chart_src = ""                # SSP 图表的 Base64 图片源
 state.multipath_chart_src = ""          # 多径到达图的 Base64 图片源
 state.ir_heatmap_src = ""               # 多径冲激响应热力图的 Base64 图片源
 state.show_rays = True                  # 是否显示声线
-state.show_tl = True                    # 是否显示传播损失云图
+state.tl_mode = "incoherent"            # TL 显示模式: "off" / "incoherent" / "coherent"
+
+# ── 声线参数筛选器 ──────────────────────────────────────────────────────
+state.ray_surface_bounces = "[]"        # 各射线组的海面反射次数
+state.ray_bottom_bounces = "[]"         # 各射线组的海底反射次数
+
+state.filter_rays_enabled = False       # 是否启用筛选
+state.filter_surface_bounces_max = 2    # 海面反射次数上限
+state.filter_bottom_bounces_max = 2     # 海底反射次数上限
 
 
 def on_show_toggle(**kwargs):
     """
-    当 show_rays / show_tl 开关变化时重新渲染 3D 场景
+    当显示开关变化时重新渲染 3D 场景
     """
     update_scene(state)
 state.change("show_rays")(on_show_toggle)
-state.change("show_tl")(on_show_toggle)
+state.change("tl_mode")(on_show_toggle)
+
+def on_filter_change(**kwargs):
+    """
+    声线筛选参数变化时重新渲染 3D 场景
+    """
+    update_scene(state)
+state.change("filter_rays_enabled")(on_filter_change)
+state.change("filter_surface_bounces_max")(on_filter_change)
+state.change("filter_bottom_bounces_max")(on_filter_change)
 
 def on_run():
     """
@@ -178,10 +196,20 @@ def on_data_update(data: dict):
         updates["depth_grid"] = json.dumps(data["depth_grid"])
     if "tl_2d" in data:
         updates["tl_2d"] = json.dumps(data["tl_2d"])
+    if "tl_2d_coherent" in data and data["tl_2d_coherent"]:
+        updates["tl_2d_coherent"] = json.dumps(data["tl_2d_coherent"])
     if "eigenray_delays" in data:
         updates["eigen_delays"] = json.dumps(data["eigenray_delays"])
     if "eigenray_amps" in data:
         updates["eigen_amps"] = json.dumps(data["eigenray_amps"])
+    if "ray_surface_bounces" in data and data["ray_surface_bounces"]:
+        updates["ray_surface_bounces"] = json.dumps(data["ray_surface_bounces"])
+    if "ray_bottom_bounces" in data and data["ray_bottom_bounces"]:
+        updates["ray_bottom_bounces"] = json.dumps(data["ray_bottom_bounces"])
+
+    # debug
+    # print(f"[App] data arrived: rays_len={len(data.get('rays', []))} "
+    #       f"eigen_len={len(data.get('eigenray_delays', []))}")
     if "rays" in data:
         updates["ray_data"] = json.dumps(data["rays"])
     if "ir_depths" in data and data["ir_depths"]:

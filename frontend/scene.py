@@ -13,8 +13,6 @@ import numpy as np
 import pyvista as pv
 from trame.widgets.vtk import VtkRemoteView
 
-from frontend.charts import build_ssp_chart_src, build_multipath_chart_src
-
 # 全局状态：PyVista 绘图器、远程视图对象、初始化标志
 _PLOTTER = None
 _VIEW = None
@@ -135,13 +133,17 @@ def update_scene(state):
             if len(raw) >= 3:
                 pts = np.array(raw, dtype=float).reshape(-1, 3)
 
-                # 加载 TL 网格用于插值
+                # 加载 TL 网格用于插值（与显示的 TL 类型一致）
                 tl_grid = rng_arr = depth_arr = None
-                if (hasattr(state, "tl_2d") and state.tl_2d and state.tl_2d != "[]"
+                tl_mode = getattr(state, "tl_mode", "incoherent")
+                tl_key = "tl_2d_coherent" if (tl_mode == "coherent" and hasattr(state, "tl_2d_coherent")
+                           and state.tl_2d_coherent and state.tl_2d_coherent != "[]") else "tl_2d"
+                tl_src = getattr(state, tl_key, "[]")
+                if (tl_src != "[]"
                         and hasattr(state, "depth_grid") and state.depth_grid and state.depth_grid != "[]"
                         and hasattr(state, "tl_x") and state.tl_x and state.tl_x != "[]"):
                     try:
-                        tlg = np.array(json.loads(state.tl_2d), dtype=float)
+                        tlg = np.array(json.loads(tl_src), dtype=float)
                         da = np.array(json.loads(state.depth_grid), dtype=float)
                         ra = np.array(json.loads(state.tl_x), dtype=float)
                         if len(da) > 0 and len(ra) > 0 and tlg.size == len(da) * len(ra):
@@ -152,16 +154,64 @@ def update_scene(state):
                         pass
 
                 # 检测声线分界：每条声线起点在原点附近（< 5m）
+                # 注意：同一射线的连续若干点可能都在 5m 内，要去重只保留每组的第 1 个
                 origin_dist = np.sqrt(pts[:, 0]**2 + pts[:, 1]**2)
-                ray_start_idx = np.where(origin_dist < 5.0)[0]
-                if len(ray_start_idx) == 0:
+                near_origin = np.where(origin_dist < 5.0)[0]
+                if len(near_origin) == 0:
                     ray_start_idx = np.array([0])
+                else:
+                    # 只保留每组连续点中的第 1 个
+                    runs = [near_origin[0]]
+                    for i in range(1, len(near_origin)):
+                        if near_origin[i] > near_origin[i - 1] + 1:
+                            runs.append(near_origin[i])
+                    ray_start_idx = np.array(runs)
+
+                # --- Ray parameter filter (surface / bottom bounces) ----------
+                filter_rays_enabled = getattr(state, "filter_rays_enabled", False)
+                show_ray_mask = None  # None = show all
+                if filter_rays_enabled:
+                    try:
+                        ray_surf = json.loads(state.ray_surface_bounces) \
+                            if getattr(state, "ray_surface_bounces", None) \
+                               and state.ray_surface_bounces != "[]" else []
+                        ray_bot = json.loads(state.ray_bottom_bounces) \
+                            if getattr(state, "ray_bottom_bounces", None) \
+                               and state.ray_bottom_bounces != "[]" else []
+
+                        if len(ray_surf) == len(ray_start_idx) == len(ray_bot):
+                            filter_surf_max = float(
+                                getattr(state, "filter_surface_bounces_max", 2))
+                            filter_bot_max = float(
+                                getattr(state, "filter_bottom_bounces_max", 2))
+
+                            show_ray_mask = []
+                            for i in range(len(ray_surf)):
+                                s = ray_surf[i] if i < len(ray_surf) else 0
+                                b = ray_bot[i] if i < len(ray_bot) else 0
+                                if s > filter_surf_max:
+                                    show_ray_mask.append(False)
+                                elif b > filter_bot_max:
+                                    show_ray_mask.append(False)
+                                else:
+                                    show_ray_mask.append(True)
+
+                            n_shown = sum(show_ray_mask)
+                            n_hidden = len(show_ray_mask) - n_shown
+                            # debug
+                            # print(f"[Scene] filter: {n_shown} shown, {n_hidden} hidden "
+                            #       f"(surf<={filter_surf_max}, bot<={filter_bot_max})")
+                    except Exception as e:
+                        print(f"[Scene] filter error: {e}")
 
                 # 分批处理声线（每批最多 30 条），避免单帧开销过大
                 RAY_BATCH = 3000
                 for batch_start in range(0, len(ray_start_idx), RAY_BATCH):
                     batch_end = min(batch_start + RAY_BATCH, len(ray_start_idx))
                     for ri in range(batch_start, batch_end):
+                        # 声线筛选：跳过不符合条件的射线
+                        if show_ray_mask is not None and not show_ray_mask[ri]:
+                            continue
                         si = ray_start_idx[ri]
                         ei = ray_start_idx[ri + 1] if ri + 1 < len(ray_start_idx) else len(pts)
                         seg = pts[si:ei]
@@ -200,14 +250,18 @@ def update_scene(state):
             print(f"[Scene] ray error: {e}")
 
     # ----- 5. 传播损失 (TL) 云图 -----
-    show_tl = getattr(state, "show_tl", True)
-    if show_tl:
+    tl_mode = getattr(state, "tl_mode", "incoherent")
+    if tl_mode != "off":
         # 优先使用 2D TL (depth_grid + tl_2d), 回退到 1D (tl_x + tl_data)
         tl_ok = False
         if (hasattr(state, "tl_2d") and state.tl_2d and state.tl_2d != "[]"
                 and hasattr(state, "depth_grid") and state.depth_grid and state.depth_grid != "[]"):
             try:
-                tl_2d = np.array(json.loads(state.tl_2d), dtype=float)
+                # 根据 tl_mode 选择相干/非相干 TL
+                if tl_mode == "coherent" and hasattr(state, "tl_2d_coherent") and state.tl_2d_coherent and state.tl_2d_coherent != "[]":
+                    tl_2d = np.array(json.loads(state.tl_2d_coherent), dtype=float)
+                else:
+                    tl_2d = np.array(json.loads(state.tl_2d), dtype=float)
                 depth_arr = np.array(json.loads(state.depth_grid), dtype=float)
                 rng_arr = np.array(json.loads(state.tl_x), dtype=float) if (state.tl_x and state.tl_x != "[]") else np.array([])
                 if len(depth_arr) > 0 and len(rng_arr) > 0 and tl_2d.size == len(depth_arr) * len(rng_arr):

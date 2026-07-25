@@ -176,12 +176,44 @@ def build_signal_panel(state, ctrl):
             color="primary"
         )
 
-        vuetify.VSwitch(
+        with vuetify.VRadioGroup(
             label="传播损失 (TL)",
-            v_model=("show_tl", True),
+            v_model=("tl_mode", "incoherent"),
             dense=True,
             classes="mb-3",
             color="primary"
+        ):
+            vuetify.VRadio(label="关闭", value="off")
+            vuetify.VRadio(label="非相干", value="incoherent")
+            vuetify.VRadio(label="相干 (干涉条纹)", value="coherent")
+
+        # ---- 声线参数筛选器 ----
+        vuetify.VCardTitle("声线参数筛选", classes="text-h6 mt-2")
+
+        vuetify.VSwitch(
+            label="启用筛选",
+            v_model=("filter_rays_enabled", False),
+            dense=True,
+            classes="mb-2",
+            color="primary"
+        )
+
+        vuetify.VTextField(
+            label="海面反射 ≤ 次数",
+            v_model=("filter_surface_bounces_max", 2),
+            type="number",
+            dense=True,
+            classes="mb-2",
+            disabled=("!filter_rays_enabled",)
+        )
+
+        vuetify.VTextField(
+            label="海底反射 ≤ 次数",
+            v_model=("filter_bottom_bounces_max", 2),
+            type="number",
+            dense=True,
+            classes="mb-2",
+            disabled=("!filter_rays_enabled",)
         )
 
         # 分隔线

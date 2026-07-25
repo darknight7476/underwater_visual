@@ -26,6 +26,7 @@ message SimulationRequest {
   string source = 1;
   SignalParams signal = 2;
   ChannelConfig channel = 3;
+  bool coherent = 4;                // true=相干, false=非相干
 }
 
 message SimulationResult {
@@ -45,6 +46,11 @@ message SimulationResult {
   repeated double ir_depths = 14;      // 多径冲激响应深度坐标 (m)
   repeated double ir_delays = 15;      // 多径冲激响应时延网格 (s)
   repeated double ir_grid = 16;        // 多径冲激响应幅度网格, 行优先 [depth0_delay0, depth0_delay1, ...]
+  repeated double tl_2d_coherent = 17; // 相干 TL 场, 优先 [depth0_r0,depth0_r1,...,depth1_r0,...]
+
+  // ── 声线参数筛选元数据 (v2026-07) ──────────────────────────────
+  repeated int32  ray_surface_bounces     = 22;  // 每条射线组的海面反射次数
+  repeated int32  ray_bottom_bounces      = 23;  // 每条射线组的海底反射次数
 }
 
 message StatusUpdate {

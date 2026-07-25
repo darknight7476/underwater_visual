@@ -76,6 +76,7 @@ async def get_result(sim_id: str):
                 "ir_depths": list(res.ir_depths),
                 "ir_delays": list(res.ir_delays),
                 "ir_grid": list(res.ir_grid),
+                "tl_2d_coherent": list(res.tl_2d_coherent),
             }
 
     # 遍历完所有消息仍未找到匹配

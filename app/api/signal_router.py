@@ -80,9 +80,12 @@ async def run_simulation(body: dict):
         req.channel.min_angle = ch.get("min_angle", -20.0)
         req.channel.max_angle = ch.get("max_angle", 20.0)
 
-        # ----- 5. 序列化并发布到 Redis 任务流 -----
+        # ----- 5. 波束形成相干/非相干标志 -----
+        req.coherent = bool(body.get("coherent", False))
+
+        # ----- 6. 序列化并发布到 Redis 任务流 -----
         raw = req.SerializeToString()               # 将 Protobuf 对象转为二进制
-        await _redis.publish(SIM_REQUEST, raw)      # 发布到任务流、
+        await _redis.publish(SIM_REQUEST, raw)      # 发布到任务流
 
         # ----- 6. 返回成功响应（任务已入队）-----
         return {"status": "queued", "source": req.source}
