@@ -51,6 +51,9 @@ message SimulationResult {
   // ── 声线参数筛选元数据 (v2026-07) ──────────────────────────────
   repeated int32  ray_surface_bounces     = 22;  // 每条射线组的海面反射次数
   repeated int32  ray_bottom_bounces      = 23;  // 每条射线组的海底反射次数
+
+  // ── 声线显示模式支持 (v2026-07) ──────────────────────────────
+  repeated int32  eigenray_ray_indices    = 26;  // 本征声线对应的射线组索引
 }
 
 message StatusUpdate {

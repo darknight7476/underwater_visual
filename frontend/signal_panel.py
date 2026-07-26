@@ -168,13 +168,16 @@ def build_signal_panel(state, ctrl):
         # ---- 3D 显示选项 ----
         vuetify.VCardTitle("3D 显示选项", classes="text-h6 mt-2")
 
-        vuetify.VSwitch(
+        with vuetify.VRadioGroup(
             label="声线 (Rays)",
-            v_model=("show_rays", True),
+            v_model=("ray_mode", "all"),
             dense=True,
-            classes="mb-1",
+            classes="mb-3",
             color="primary"
-        )
+        ):
+            vuetify.VRadio(label="关闭", value="off")
+            vuetify.VRadio(label="全部声线", value="all")
+            vuetify.VRadio(label="本征声线", value="eigen")
 
         with vuetify.VRadioGroup(
             label="传播损失 (TL)",

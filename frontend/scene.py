@@ -126,8 +126,8 @@ def update_scene(state):
 
 
     # ----- 4. 射线路径 (按传播损失透明化) -----
-    show_rays = getattr(state, "show_rays", True)
-    if show_rays and hasattr(state, "ray_data") and state.ray_data and state.ray_data != "[]":
+    ray_mode = getattr(state, "ray_mode", "all")
+    if ray_mode != "off" and hasattr(state, "ray_data") and state.ray_data and state.ray_data != "[]":
         try:
             raw = json.loads(state.ray_data)
             if len(raw) >= 3:
@@ -203,6 +203,27 @@ def update_scene(state):
                             #       f"(surf<={filter_surf_max}, bot<={filter_bot_max})")
                     except Exception as e:
                         print(f"[Scene] filter error: {e}")
+
+                # --- Eigenray mode: use pre-computed ray indices from backend ---
+                if ray_mode == "eigen":
+                    try:
+                        eigen_indices = json.loads(state.eigenray_ray_indices) \
+                            if getattr(state, "eigenray_ray_indices", None) \
+                               and state.eigenray_ray_indices != "[]" else []
+                        if eigen_indices and len(ray_start_idx) > 0:
+                            eigen_set = set(eigen_indices)
+                            eigen_mask = [i in eigen_set for i in range(len(ray_start_idx))]
+                            # combine with existing filter mask
+                            if show_ray_mask is not None:
+                                show_ray_mask = [
+                                    show_ray_mask[i] and eigen_mask[i]
+                                    for i in range(len(show_ray_mask))]
+                            else:
+                                show_ray_mask = eigen_mask
+                            # print(f"[Scene] eigen mode: {len(eigen_indices)} ray groups match "
+                            #       f"({sum(eigen_mask)} shown, {len(ray_start_idx)} total)")
+                    except Exception as e:
+                        print(f"[Scene] eigenray filter error: {e}")
 
                 # 分批处理声线（每批最多 30 条），避免单帧开销过大
                 RAY_BATCH = 3000

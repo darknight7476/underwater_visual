@@ -74,7 +74,7 @@ state.tl_2d_coherent = "[]"             # 2D 相干 TL 场数据
 state.ssp_chart_src = ""                # SSP 图表的 Base64 图片源
 state.multipath_chart_src = ""          # 多径到达图的 Base64 图片源
 state.ir_heatmap_src = ""               # 多径冲激响应热力图的 Base64 图片源
-state.show_rays = True                  # 是否显示声线
+state.ray_mode = "all"                  # 声线显示模式: "off" / "all" / "eigen"
 state.tl_mode = "incoherent"            # TL 显示模式: "off" / "incoherent" / "coherent"
 
 # ── 声线参数筛选器 ──────────────────────────────────────────────────────
@@ -85,13 +85,15 @@ state.filter_rays_enabled = False       # 是否启用筛选
 state.filter_surface_bounces_max = 2    # 海面反射次数上限
 state.filter_bottom_bounces_max = 2     # 海底反射次数上限
 
+state.eigenray_ray_indices = "[]"       # 本征声线对应的射线组索引
+
 
 def on_show_toggle(**kwargs):
     """
     当显示开关变化时重新渲染 3D 场景
     """
     update_scene(state)
-state.change("show_rays")(on_show_toggle)
+state.change("ray_mode")(on_show_toggle)
 state.change("tl_mode")(on_show_toggle)
 
 def on_filter_change(**kwargs):
@@ -206,6 +208,8 @@ def on_data_update(data: dict):
         updates["ray_surface_bounces"] = json.dumps(data["ray_surface_bounces"])
     if "ray_bottom_bounces" in data and data["ray_bottom_bounces"]:
         updates["ray_bottom_bounces"] = json.dumps(data["ray_bottom_bounces"])
+    if "eigenray_ray_indices" in data and data["eigenray_ray_indices"]:
+        updates["eigenray_ray_indices"] = json.dumps(data["eigenray_ray_indices"])
 
     # debug
     # print(f"[App] data arrived: rays_len={len(data.get('rays', []))} "

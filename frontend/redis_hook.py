@@ -93,6 +93,8 @@ def start_redis_subscriber(server):
                                     # ── 声线参数筛选元数据 (v2026-07) ──
                                     "ray_surface_bounces": list(res.ray_surface_bounces),
                                     "ray_bottom_bounces": list(res.ray_bottom_bounces),
+                                    # ── 声线显示模式支持 (v2026-07) ──
+                                    "eigenray_ray_indices": list(res.eigenray_ray_indices),
                                 }
 
                                 # 调用在主 app 中注册的回调，更新 Trame state

@@ -134,11 +134,12 @@ class BellhopArlpySimulator:
         groups appear in the flat ``xyz`` array.
 
         Returns (flat_xyz_list,
-                 ray_surf_bounces_list, ray_bot_bounces_list).
+                 ray_surf_bounces_list, ray_bot_bounces_list,
+                 ray_launch_angles_list).
         """
         bearing = math.radians(bearing_deg)
         xyz = []
-        # ray_launch_angles = []
+        ray_launch_angles = []
         ray_surf_bounces = []
         ray_bot_bounces = []
         try:
@@ -151,11 +152,11 @@ class BellhopArlpySimulator:
                     z = -float(pt[1])          # depth down → z up
                     xyz.extend([r * cos_b, r * sin_b, z])
                 # capture per-ray metadata from the ray DataFrame
-                # try:
-                #     ray_launch_angles.append(
-                #         round(float(row["angle_of_departure"]), 2))
-                # except Exception:
-                #     ray_launch_angles.append(0.0)
+                try:
+                    ray_launch_angles.append(
+                        round(float(row["angle_of_departure"]), 4))
+                except Exception:
+                    ray_launch_angles.append(0.0)
                 try:
                     ray_surf_bounces.append(int(row["surface_bounces"]))
                 except Exception:
@@ -166,16 +167,16 @@ class BellhopArlpySimulator:
                     ray_bot_bounces.append(0)
         except Exception:
             pass
-        return xyz, ray_surf_bounces, ray_bot_bounces
+        return xyz, ray_surf_bounces, ray_bot_bounces, ray_launch_angles
 
     def _parse_arrivals(self, arr_result: "pd.DataFrame") -> tuple:
-        """Extract (delays, amplitudes) from the arrivals DataFrame.
+        """Extract (delays, amplitudes, launch_angles) from the arrivals DataFrame.
 
-        Returns (delays, amps).
+        Returns (delays, amps, launch_angles).
         """
-        delays, amps = [], []
+        delays, amps, launch_angles = [], [], []
         if arr_result is None or len(arr_result) == 0:
-            return delays, amps
+            return delays, amps, launch_angles
         try:
             for _, row in arr_result.iterrows():
                 toa = row["time_of_arrival"]
@@ -185,10 +186,17 @@ class BellhopArlpySimulator:
                 delays.append(round(float(np.real(toa)), 5))
                 amp_abs = abs(complex(amp)) if np.isfinite(abs(complex(amp))) else 0.0
                 amps.append(round(float(amp_abs), 6))
+                # extract launch angle for eigenray → ray matching
+                try:
+                    ang = row["angle_of_departure"]
+                    launch_angles.append(
+                        round(float(np.real(ang)), 4))
+                except Exception:
+                    launch_angles.append(0.0)
         except Exception as e:
             print(f"[BellhopArlpy] _parse_arrivals warning: {e} "
                   f"(delays={len(delays)}, amps={len(amps)})")
-        return delays, amps
+        return delays, amps, launch_angles
 
     def _compute_ir_grid(self, req, depth_grid, rx_range) -> tuple:
         """Compute depth-resolved impulse response at the receiver range.
@@ -375,9 +383,18 @@ class BellhopArlpySimulator:
         # Fallback: 1-D TL at receiver depth for backward compat
         tl_1d = tl_2d[np.argmin(np.abs(tl_depths - rcv_d))] if len(tl_depths) > 0 else np.array([])
 
-        ray_xyz, ray_surf_bounces, ray_bot_bounces = \
+        ray_xyz, ray_surf_bounces, ray_bot_bounces, ray_launch_angles = \
             self._parse_rays(ray_res, ch.bearing)
-        delays, amps = self._parse_arrivals(arr_res)
+        delays, amps, eigenray_launch_angles = self._parse_arrivals(arr_res)
+
+        # ---- compute which ray groups are eigenrays (by nearest launch angle) ----
+        eigenray_ray_indices = []
+        if ray_launch_angles and eigenray_launch_angles:
+            for ea in eigenray_launch_angles:
+                diffs = [abs(ra - ea) for ra in ray_launch_angles]
+                idx = diffs.index(min(diffs))
+                if idx not in eigenray_ray_indices:
+                    eigenray_ray_indices.append(idx)
 
         # ---- IR grid (depth-resolved impulse response) ------------------
         ir_depths, ir_delays, ir_grid = [], [], []
@@ -423,6 +440,9 @@ class BellhopArlpySimulator:
             # print(f"[BellhopArlpy] rays: {len(ray_launch_angles)} groups, "
             #       f"angles sample={ray_launch_angles[:5]}, "
             #       f"surf sample={ray_surf_bounces[:5]}")
+        # eigenray ray indices (v2026-07)
+        if eigenray_ray_indices:
+            result.eigenray_ray_indices.extend(eigenray_ray_indices)
         if ir_depths:
             result.ir_depths.extend(ir_depths)
             result.ir_delays.extend(ir_delays)
