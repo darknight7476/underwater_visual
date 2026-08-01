@@ -34,6 +34,32 @@ class BellhopArlpySimulator:
     #  Internal helpers
     # ------------------------------------------------------------------
 
+    def _parse_profile(self, flat) -> "np.ndarray | None":
+        """扁平列表 [r0,v0,r1,v1,...] -> Nx2 ndarray；非法返回 None（回退）。
+
+        用于 bathymetry / surface / tx_directionality 等剖面类参数。
+        """
+        vals = list(flat or [])
+        if len(vals) < 4 or len(vals) % 2 != 0:
+            return None
+        arr = np.array(vals, dtype=float).reshape(-1, 2)
+        if not np.all(np.isfinite(arr)):
+            return None
+        return arr
+
+    def _max_water_depth(self, req, bot_d: float) -> float:
+        """返回最大水深：bathymetry 存在时取固定水深与地形最大深度的较大值。
+
+        TL / IR 网格的深度上界必须覆盖 bathymetry 的最深点，
+        否则 check_env2d 会因 rx_depth 超出最大水深而报错。
+        """
+        ch = req.channel
+        if len(ch.bathymetry) >= 4:
+            bathy = self._parse_profile(list(ch.bathymetry))
+            if bathy is not None:
+                return max(bot_d, float(bathy[:, 1].max()))
+        return bot_d
+
     def _build_env(self, req, rx_depth=None, rx_range=None) -> dict:
         """Build an arlpy environment dict from a protobuf ``SimulationRequest``.
 
@@ -56,6 +82,13 @@ class BellhopArlpySimulator:
         sig = req.signal
         ch = req.channel
 
+        freq = sig.frequency if sig.frequency > 0 else 3000.0
+        src_d = ch.source_depth if ch.source_depth > 0 else 50.0
+        rcv_d = ch.receiver_depth if ch.receiver_depth > 0 else 80.0
+        bot_d = ch.bottom_depth if ch.bottom_depth > 0 else 200.0
+        max_r = ch.range if ch.range > 0 else 10000.0
+        max_depth = self._max_water_depth(req, bot_d)
+
         # -- SSP : flat list -> Nx2 array ---------------------------------
         ssp_list = list(ch.ssp) if ch.ssp else [
             0.0, 1540.0,
@@ -65,42 +98,105 @@ class BellhopArlpySimulator:
         ]
         ssp_array = [[ssp_list[i], ssp_list[i + 1]]
                      for i in range(0, len(ssp_list), 2)]
-
-        freq = sig.frequency if sig.frequency > 0 else 3000.0
-        src_d = ch.source_depth if ch.source_depth > 0 else 50.0
-        rcv_d = ch.receiver_depth if ch.receiver_depth > 0 else 80.0
-        bot_d = ch.bottom_depth if ch.bottom_depth > 0 else 200.0
-        max_r = ch.range if ch.range > 0 else 10000.0
+        # check_env2d 要求 SSP 末深度 >= 最大水深：不足则自动补深
+        if len(ssp_array) >= 2 and ssp_array[-1][0] < max_depth:
+            ssp_array.append([max_depth, ssp_array[-1][1]])
+            print(f"[BellhopArlpy] SSP extended to {max_depth} m")
 
         # 海底参数与射线角度（从前端传入，有默认值兜底）
         btm_spd = ch.bottom_soundspeed if ch.bottom_soundspeed > 0 else 1600.0
         btm_dens = ch.bottom_density if ch.bottom_density > 0 else 1600.0
         btm_abs = ch.bottom_absorption if ch.bottom_absorption > 0 else 0.1
+        btm_rough = ch.bottom_roughness if ch.bottom_roughness > 0 else 0.0
         min_ang = ch.min_angle
         max_ang = ch.max_angle
+        nbeams = int(ch.nbeams) if ch.nbeams > 0 else 0  # arlpy 要求 int
+
+        # 插值方式白名单映射（非法值回退默认）
+        ssp_interp = {"linear": uwapm.linear,
+                      "spline": uwapm.spline}.get(ch.soundspeed_interp,
+                                                  uwapm.linear)
+        depth_interp = {"linear": uwapm.linear,
+                        "curvilinear": uwapm.curvilinear}.get(
+                            ch.depth_interp, uwapm.linear)
+        surf_interp = {"linear": uwapm.linear,
+                       "curvilinear": uwapm.curvilinear}.get(
+                           ch.surface_interp, uwapm.linear)
+        print(ssp_interp)
+        # -- 剖面类参数：bathymetry / surface / 声源指向性 ----------------
+        bathy = self._parse_profile(list(ch.bathymetry))
+        if bathy is not None:
+            # 末 range 不足传播距离时自动外延（check_env2d 硬约束）
+            if bathy[-1, 0] < max_r:
+                bathy = np.vstack([bathy, [max_r, bathy[-1, 1]]])
+                print(f"[BellhopArlpy] bathymetry extended to {max_r} m")
+        surf = self._parse_profile(list(ch.surface))
+        if surf is not None:
+            if surf[-1, 0] < max_r:
+                surf = np.vstack([surf, [max_r, surf[-1, 1]]])
+                print(f"[BellhopArlpy] surface extended to {max_r} m")
+        dir_arr = self._parse_profile(list(ch.tx_directionality))
 
         if rx_depth is None:
             rx_depth = rcv_d
         if rx_range is None:
             rx_range = max_r
 
-        env = uwapm.create_env2d(
+        # -- 基础 env 参数 -------------------------------------------------
+        env_kw = dict(
             name=f"arlpy_{uuid.uuid4().hex[:8]}",
             frequency=freq,
             depth=bot_d,
             soundspeed=ssp_array,
-            soundspeed_interp=uwapm.linear,
+            soundspeed_interp=ssp_interp,
             tx_depth=src_d,
             rx_depth=rx_depth,
             rx_range=rx_range,
             min_angle=min_ang,
             max_angle=max_ang,
-            nbeams=0,
+            nbeams=nbeams,
             bottom_soundspeed=btm_spd,
             bottom_density=btm_dens,
             bottom_absorption=btm_abs,
+            bottom_roughness=btm_rough,
         )
-        return env
+        if bathy is not None:
+            env_kw.update(depth=bathy, depth_interp=depth_interp)
+        if surf is not None:
+            env_kw.update(surface=surf, surface_interp=surf_interp)
+        if dir_arr is not None:
+            env_kw["tx_directionality"] = dir_arr
+
+        # -- 容错回退阶梯：check_env2d 抛 ValueError，逐级降级 -------------
+        # 1. 完整参数 → 2. 去指向性 → 3. 去海面剖面 → 4. 去地形(回固定水深)
+        # → 5. SSP 复位默认剖面
+        candidates = [env_kw]
+        if dir_arr is not None:
+            c = dict(env_kw); c.pop("tx_directionality"); candidates.append(c)
+        if surf is not None:
+            c = dict(env_kw); c.pop("surface", None); c.pop("surface_interp", None)
+            candidates.append(c)
+        if bathy is not None:
+            c = dict(env_kw)
+            c["depth"] = bot_d
+            c.pop("depth_interp", None)
+            candidates.append(c)
+        # 默认 SSP 剖面（4 点，天然满足 check_env2d 约束）
+        default_ssp = [[0.0, 1540.0], [50.0, 1525.0],
+                       [100.0, 1520.0], [200.0, 1500.0]]
+        c = dict(env_kw)
+        c["soundspeed"] = default_ssp
+        c["soundspeed_interp"] = uwapm.linear
+        candidates.append(c)
+
+        last_err = None
+        for kw in candidates:
+            try:
+                return uwapm.create_env2d(**kw)
+            except ValueError as e:
+                last_err = e
+                print(f"[BellhopArlpy] env fallback: {e}")
+        raise RuntimeError(f"Environment creation failed: {last_err}")
 
     def _extract_tl_2d(self, tl_result: "pd.DataFrame") -> tuple:
         """Extract full 2-D TL field from the arlpy result DataFrame.
@@ -302,13 +398,14 @@ class BellhopArlpySimulator:
         bot_d = ch.bottom_depth if ch.bottom_depth > 0 else 200.0
         max_r = ch.range if ch.range > 0 else 10000.0
         rcv_d = ch.receiver_depth if ch.receiver_depth > 0 else 80.0
+        max_depth = self._max_water_depth(req, bot_d)   # 覆盖 bathymetry 最深点
 
         # ---- build environments ----------------------------------------
         try:
             # TL grid: 深度方向每5m一个点，距离方向每10m一个点
-            n_depth = max(2, int(bot_d / 5) + 1)
+            n_depth = max(2, int(max_depth / 5) + 1)
             n_range = max(2, int(max_r / 10) + 1)
-            depth_grid = np.linspace(0, bot_d, n_depth)
+            depth_grid = np.linspace(0, max_depth, n_depth)
             range_grid_pts = np.linspace(0, max_r, n_range)
             env_tl = self._build_env(req,
                                      rx_depth=depth_grid,
@@ -318,7 +415,7 @@ class BellhopArlpySimulator:
 
             # IR vertical array: up to 40 depths for heatmap
             ir_n_depth = n_depth
-            ir_depth_grid = np.linspace(0, bot_d, ir_n_depth)
+            ir_depth_grid = np.linspace(0, max_depth, ir_n_depth)
             env_ir = self._build_env(req,
                                      rx_depth=ir_depth_grid,
                                      rx_range=max_r)

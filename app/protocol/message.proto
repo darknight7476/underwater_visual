@@ -20,6 +20,16 @@ message ChannelConfig {
   double bottom_absorption = 9;      // 海底吸收系数 (dB/λ), 默认 0.1
   double min_angle = 10;             // 射线最小发射仰角 (度), 默认 -20
   double max_angle = 11;             // 射线最大发射仰角 (度), 默认 20
+
+  // ── Bellhop 扩展参数 (v2026-08) ──────────────────────────────
+  int32 nbeams = 12;                 // 波束数, 0 = 自动
+  string soundspeed_interp = 13;     // 声速剖面插值: linear/spline, 默认 linear
+  double bottom_roughness = 14;      // 海底粗糙度 (m rms), 默认 0
+  repeated double bathymetry = 15;   // 海底地形 [range0,depth0,...], 空 = 固定水深
+  string depth_interp = 16;          // 地形插值: linear/curvilinear, 默认 linear
+  repeated double surface = 17;      // 海面剖面 [range0,height0,...], 空 = 平海面
+  string surface_interp = 18;        // 海面插值: linear/curvilinear, 默认 linear
+  repeated double tx_directionality = 19; // 声源指向性 [angle0,dB0,...], 空 = 全向
 }
 
 message SimulationRequest {

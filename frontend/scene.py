@@ -18,6 +18,20 @@ _PLOTTER = None
 _VIEW = None
 _INIT = False
 
+def _state_profile(state, key):
+    """
+    解析 state.<key> 字符串 (逗号分隔的数值对) -> Nx2 np.ndarray
+    空或非法输入返回 None (供海底地形 / 海面剖面折线绘制使用)
+    """
+    txt = str(getattr(state, key, "") or "")
+    try:
+        vals = [float(x) for x in txt.split(",") if x.strip()]
+        if len(vals) < 4 or len(vals) % 2 != 0:
+            return None
+        return np.array(vals, dtype=float).reshape(-1, 2)
+    except Exception:
+        return None
+
 def get_plotter():
     """
     获取或创建 PyVista 绘图器 (单例模式)。
@@ -108,6 +122,22 @@ def update_scene(state):
     for zpos, col, op in [(0, "#87ceeb", 0.15), (-btm, "#4a6741", 0.4)]:
         surf = pv.Plane(center=(0, 0, zpos), i_size=max_r * 2, j_size=max_r * 2, direction=(0, 0, 1))
         pl.add_mesh(surf, color=col, opacity=op, pickable=False)
+
+    # ----- 1.5 海底地形 / 海面剖面折线 (非空时绘制, 沿 bearing 方向) -----
+    def _profile_line(arr, z_of):
+        pts = np.column_stack([arr[:, 0] * math.cos(br),
+                               arr[:, 0] * math.sin(br),
+                               [z_of(h) for h in arr[:, 1]]])
+        return pv.lines_from_points(pts)
+
+    bathy = _state_profile(state, "bathymetry")
+    if bathy is not None:
+        pl.add_mesh(_profile_line(bathy, lambda d: -d),   # 海底深度 -> z 向下
+                    color="#4a6741", line_width=2.5, pickable=False)
+    surf_p = _state_profile(state, "surface")
+    if surf_p is not None:
+        pl.add_mesh(_profile_line(surf_p, lambda h: h),   # 海面高度正值向上
+                    color="#87ceeb", line_width=2.5, pickable=False)
 
     # ----- 2. 声源标记 (红色球体 + 标签) -----
     sc = [0, 0, -src_d]         # 假设声源在 X=0, Y=0 位置

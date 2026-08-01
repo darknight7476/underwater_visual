@@ -80,6 +80,22 @@ async def run_simulation(body: dict):
         req.channel.min_angle = ch.get("min_angle", -20.0)
         req.channel.max_angle = ch.get("max_angle", 20.0)
 
+        # ---- Bellhop 扩展参数 (v2026-08) ----
+        req.channel.nbeams = int(ch.get("nbeams", 0))       # 0 = 自动
+        req.channel.soundspeed_interp = str(
+            ch.get("soundspeed_interp", "linear"))
+        req.channel.bottom_roughness = float(
+            ch.get("bottom_roughness", 0.0))
+        for v in ch.get("bathymetry", []):
+            req.channel.bathymetry.append(float(v))
+        req.channel.depth_interp = str(ch.get("depth_interp", "linear"))
+        for v in ch.get("surface", []):
+            req.channel.surface.append(float(v))
+        req.channel.surface_interp = str(
+            ch.get("surface_interp", "linear"))
+        for v in ch.get("tx_directionality", []):
+            req.channel.tx_directionality.append(float(v))
+
         # ----- 5. 波束形成相干/非相干标志 -----
         req.coherent = bool(body.get("coherent", False))
 

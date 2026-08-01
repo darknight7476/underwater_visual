@@ -52,7 +52,17 @@ CH = {
         "bottom_density": 1600,
         "bottom_absorption": 0.1,
         "min_angle": -20,
-        "max_angle": 20}
+        "max_angle": 20,
+        # ── Bellhop 扩展参数 (v2026-08) ──
+        "nbeams": 0,                                    # 波束数, 0 = 自动
+        "soundspeed_interp": "linear",                  # linear / spline
+        "bottom_roughness": 0.0,                        # 海底粗糙度 (m rms)
+        "bathymetry": "",                               # 空 = 固定水深
+        "depth_interp": "linear",                       # linear / curvilinear
+        "surface": "",                                  # 空 = 平海面
+        "surface_interp": "linear",                     # linear / curvilinear
+        "tx_directionality": "",                        # 空 = 全向
+        }
 
 # 将所有参数挂载到 state 上，供前端输入控件绑定 (v-model)
 for k, v in {**SIG, **CH}.items():
@@ -95,6 +105,8 @@ def on_show_toggle(**kwargs):
     update_scene(state)
 state.change("ray_mode")(on_show_toggle)
 state.change("tl_mode")(on_show_toggle)
+# state.change("bathymetry")(on_show_toggle)   # 编辑地形时即时刷新 3D 折线
+# state.change("surface")(on_show_toggle)      # 编辑海面时即时刷新 3D 折线
 
 def on_filter_change(**kwargs):
     """
@@ -105,6 +117,16 @@ state.change("filter_rays_enabled")(on_filter_change)
 state.change("filter_surface_bounces_max")(on_filter_change)
 state.change("filter_bottom_bounces_max")(on_filter_change)
 
+def _parse_flat(text):
+    """
+    解析逗号分隔的数值文本为浮点数列表；空或非法输入返回 []
+    (用于 SSP / 海底地形 / 海面剖面 / 声源指向性 等剖面类参数)
+    """
+    try:
+        return [float(x) for x in str(text).split(",") if x.strip()]
+    except Exception:
+        return []
+
 def on_run():
     """
     点击「运行」按钮时触发的回调函数
@@ -113,7 +135,7 @@ def on_run():
     """
     import requests
     # 解析 SSP 字符串为浮点数列表
-    ssp_list = [float(x) for x in str(state.ssp).split(",") if x.strip()]
+    ssp_list = _parse_flat(state.ssp)
 
     payload = {"source": "bellhop_arlpy",             # 指定使用 Bellhop 声学模型
         "signal": {
@@ -128,12 +150,22 @@ def on_run():
             "receiver_depth": float(state.receiver_depth),
             "range": float(state.range),
             "bottom_depth": float(state.bottom_depth),
-            "bearing": float(state.bearing), "ssp": ssp_list,
+            "bearing": float(state.bearing),
+            "ssp": ssp_list,
             "bottom_soundspeed": float(state.bottom_soundspeed),
             "bottom_density": float(state.bottom_density),
             "bottom_absorption": float(state.bottom_absorption),
             "min_angle": float(state.min_angle),
-            "max_angle": float(state.max_angle)
+            "max_angle": float(state.max_angle),
+            # ── Bellhop 扩展参数 (v2026-08) ──
+            "nbeams": int(float(state.nbeams)) if float(state.nbeams) > 0 else 0,
+            "soundspeed_interp": str(state.soundspeed_interp),
+            "bottom_roughness": float(state.bottom_roughness),
+            "bathymetry": _parse_flat(state.bathymetry),
+            "depth_interp": str(state.depth_interp),
+            "surface": _parse_flat(state.surface),
+            "surface_interp": str(state.surface_interp),
+            "tx_directionality": _parse_flat(state.tx_directionality)
         }
     }
     try:

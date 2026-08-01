@@ -132,7 +132,7 @@ class BellhopSimulator:
         rcv_d = ch.receiver_depth if ch.receiver_depth > 0 else 80.0
         max_r = ch.range if ch.range > 0 else 10000.0
         bot_d = ch.bottom_depth if ch.bottom_depth > 0 else 200.0
-        bearing = ch.bearing if ch.bearing > 0 else 0.0
+        bearing = float(ch.bearing)    # 修复：负方位角不再被钳成 0
         ssp = list(ch.ssp) if ch.ssp else [0.0, 1540.0, 100.0, 1520.0, 200.0, 1500.0]
 
         print(f"[Bellhop3D] sim={result_id} f={freq}Hz bearing={bearing}deg")
@@ -142,12 +142,17 @@ class BellhopSimulator:
         ry = max_r * math.sin(math.radians(bearing))
         rz = -rcv_d          # z 向下为负
 
-        # ----- 射线发射：俯仰角 -20°~20°，方位角 -10°~10° -----
+        # ----- 射线发射：俯仰角由 min_angle/max_angle/nbeams 决定，方位角 -10°~10° -----
+        min_ang = ch.min_angle if -180 < ch.min_angle < 180 else -20.0
+        max_ang = ch.max_angle if -180 < ch.max_angle < 180 else 20.0
+        if min_ang > max_ang:
+            min_ang, max_ang = max_ang, min_ang    # 防御性交换
+        nbeams = int(ch.nbeams) if ch.nbeams > 0 else 41   # 0=自动 → 41 条
         all_xyz = []            # 所有射线点，展平为 [x1,y1,z1, x2,y2,z2, ...]
         delays = []             # 特征声线时延
         amps = []                # 特征声线幅度
         for phi in np.arange(-10, 11, 2):        # 方位角
-            for theta in np.arange(-20, 21, 2):       # 俯仰角
+            for theta in np.linspace(min_ang, max_ang, nbeams):       # 俯仰角
                 xs, ys, zs, ts, av = self._ray_trace_3d(
                     0, 0, -src_d, theta, phi, ssp, max_r, bot_d)
 

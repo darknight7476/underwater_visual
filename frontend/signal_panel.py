@@ -1,10 +1,15 @@
-﻿"""
+"""
 信号参数 + 信道参数编辑面板
 
-本模块定义左侧控制面板的 UI 布局，包括：
+本模块定义左侧控制面板的 UI 布局，覆盖 Bellhop 全部参数，按组划分：
 - 信号参数：频率、带宽、脉宽、源级、波形
-- 信道参数：声源深度、接收深度、传播距离、水深、SSP、方位角
-- 运行按钮和状态显示
+- 信道参数：声源深度、接收深度、传播距离、方位角
+- 声速剖面：SSP、SSP 插值方式
+- 海底与地形：固定水深、海底地形剖面、地形插值、海底声速/密度/吸收/粗糙度
+- 海面边界：海面剖面、海面插值
+- 射线参数：最小/最大发射角、波束数
+- 声源指向性：指向性图 (angle,dB)
+- 3D 显示选项 / 声线参数筛选 / 运行按钮
 所有输入控件通过 v-model 双向绑定到 Trame 的 state 对象。
 """
 
@@ -20,10 +25,20 @@ def build_signal_panel(state, ctrl):
         """
 
     # 初始化 VSelect 的选项列表（只在首次调用时执行）
-    # 使用 state._sig_inited 标志避免重复设置，同时防止 items 被当作响应式状态绑定
-    if not hasattr(state, "_sig_inited"):
-        state.waveform_items = [("CW", "CW"), ("LFM", "LFM"), ("HFM", "HFM")]
-        state._sig_inited = True
+    state.waveform_items = ["CW",  "LFM", "HFM"]
+    state.soundspeed_interp_items = [
+        "linear",
+        "spline",
+    ]
+    state.depth_interp_items = [
+        "linear",
+        "curvilinear",
+    ]
+    state.surface_interp_items = [
+        "linear",
+        "curvilinear",
+    ]
+
 
     # 创建一张卡片，高度填充父容器
     with vuetify.VCard(classes="pa-4", style="height:100%; overflow-y:auto;") as card:
@@ -62,11 +77,11 @@ def build_signal_panel(state, ctrl):
             classes="mb-2"
         )
 
-        # 波形类型下拉选择框
+        # 波形类型下拉选择框（items 为扁平字符串列表，见 _sig_inited 注释）
         vuetify.VSelect(
             label="波形类型",
             v_model=("waveform", "CW"),              # 绑定到 state.waveform，默认 "CW"
-            items=("waveform_items", [("CW", "CW")]),   # 选项列表来源于 state.waveform_items
+            items=("waveform_items", []),            # 选项来源于 state.waveform_items
             dense=True,
             classes="mb-3"
         )
@@ -99,22 +114,6 @@ def build_signal_panel(state, ctrl):
         )
 
         vuetify.VTextField(
-            label="水深 (m)",
-            v_model=("bottom_depth", 200),
-            type="number",
-            dense=True,
-            classes="mb-2"
-        )
-
-        # SSP 输入：字符串形式 "depth1,speed1,depth2,speed2,..."
-        vuetify.VTextField(
-            label="SSP (depth,speed,...)",
-            v_model=("ssp", "0,1540,50,1525,100,1520,200,1500"),
-            dense=True,
-            classes="mb-3"
-        )
-
-        vuetify.VTextField(
             label="方位角 (°)",
             v_model=("bearing", 0),
             type="number",
@@ -122,8 +121,54 @@ def build_signal_panel(state, ctrl):
             classes="mb-2"
         )
 
-        # ---- 海底参数与射线角度 ----
-        vuetify.VCardTitle("海底参数", classes="text-h6 mt-2")
+        # ---- 声速剖面区域 ----
+        vuetify.VCardTitle("声速剖面", classes="text-h6 mt-2")
+
+        # SSP 输入：字符串形式 "depth1,speed1,depth2,speed2,..."
+        vuetify.VTextField(
+            label="SSP (depth,speed,...)",
+            v_model=("ssp", "0,1540,50,1525,100,1520,200,1500"),
+            dense=True,
+            classes="mb-2"
+        )
+
+        vuetify.VSelect(
+            label="SSP 插值方式",
+            v_model=("soundspeed_interp", "linear"),
+            items=("soundspeed_interp_items", []),
+            dense=True,
+            classes="mb-3"
+        )
+
+        # ---- 海底与地形区域 ----
+        vuetify.VCardTitle("海底与地形", classes="text-h6 mt-2")
+
+        vuetify.VTextField(
+            label="水深 (m)",
+            v_model=("bottom_depth", 200),
+            type="number",
+            dense=True,
+            classes="mb-2"
+        )
+
+        # 海底地形剖面 (range,depth 对)；非空时覆盖固定水深
+        vuetify.VTextField(
+            label="海底地形 (range,depth,...)",
+            v_model=("bathymetry", ""),
+            dense=True,
+            classes="mb-2",
+            placeholder="0,200,500,180,1000,200（空=固定水深）",
+            hint="非空时覆盖固定水深"
+        )
+
+        vuetify.VSelect(
+            label="地形插值",
+            v_model=("depth_interp", "linear"),
+            items=("depth_interp_items", []),
+            dense=True,
+            classes="mb-2",
+            disabled=("!bathymetry",)
+        )
 
         vuetify.VTextField(
             label="海底声速 (m/s)",
@@ -151,6 +196,40 @@ def build_signal_panel(state, ctrl):
         )
 
         vuetify.VTextField(
+            label="海底粗糙度 (m rms)",
+            v_model=("bottom_roughness", 0.0),
+            type="number",
+            step="0.1",
+            dense=True,
+            classes="mb-2"
+        )
+
+        # ---- 海面边界区域 ----
+        vuetify.VCardTitle("海面边界", classes="text-h6 mt-2")
+
+        # 海面剖面 (range,height 对)；高度正值向上，空 = 平海面
+        vuetify.VTextField(
+            label="海面剖面 (range,height,...)",
+            v_model=("surface", ""),
+            dense=True,
+            classes="mb-2",
+            placeholder="0,0,500,1.5,1000,0（空=平海面，高度正值向上）",
+            hint="非空时覆盖平海面"
+        )
+
+        vuetify.VSelect(
+            label="海面插值",
+            v_model=("surface_interp", "linear"),
+            items=("surface_interp_items", []),
+            dense=True,
+            classes="mb-3",
+            disabled=("!surface",)
+        )
+
+        # ---- 射线参数区域 ----
+        vuetify.VCardTitle("射线参数", classes="text-h6 mt-2")
+
+        vuetify.VTextField(
             label="最小发射角 (°)",
             v_model=("min_angle", -20),
             type="number",
@@ -165,6 +244,28 @@ def build_signal_panel(state, ctrl):
             dense=True,
             classes="mb-2"
         )
+
+        vuetify.VTextField(
+            label="波束数 (0=自动)",
+            v_model=("nbeams", 0),
+            type="number",
+            dense=True,
+            classes="mb-2"
+        )
+
+        # ---- 声源指向性区域 ----
+        vuetify.VCardTitle("声源指向性", classes="text-h6 mt-2")
+
+        # 声源指向性图 (angle,dB 对)；空 = 全向
+        vuetify.VTextField(
+            label="指向性 (angle,dB,...)",
+            v_model=("tx_directionality", ""),
+            dense=True,
+            classes="mb-2",
+            placeholder="-10,-6,0,0,10,-6（空=全向）",
+            hint="发射角与相对声源级 (dB)"
+        )
+
         # ---- 3D 显示选项 ----
         vuetify.VCardTitle("3D 显示选项", classes="text-h6 mt-2")
 
