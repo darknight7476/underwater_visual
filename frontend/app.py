@@ -262,12 +262,12 @@ with VAppLayout(server, full_height=True) as layout:
                 with vuetify.VCol(cols=3, classes="pa-2", style="height: 100%; overflow-y:auto; "):
                     html.H3("Channel Response", classes="text-h6 mb-2")
                     vuetify.VDivider(classes="mb-2")
-                    html.Div("SSP", classes="text-body-2 mb-1")
+                    html.Div("声速剖面", classes="text-body-2 mb-1")
                     # 使用 v-bind:src 绑定到 state.ssp_chart_src，动态显示图片
                     html.Img(v_bind_src=("ssp_chart_src", ""), style="width:100%;max-height:200px;")
-                    html.Div("Multipath Arrival", classes="text-body-2 mt-3 mb-1")
+                    html.Div("多径到达", classes="text-body-2 mt-3 mb-1")
                     html.Img(v_bind_src=("multipath_chart_src", ""), style="width:100%;max-height:150px;")
-                    html.Div("IR Heatmap (depth × delay)", classes="text-body-2 mt-3 mb-1")
+                    html.Div("冲激响应热力图", classes="text-body-2 mt-3 mb-1")
                     html.Img(v_bind_src=("ir_heatmap_src", ""), style="width:100%;max-height:280px;")
 
 
