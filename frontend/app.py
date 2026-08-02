@@ -70,6 +70,7 @@ for k, v in {**SIG, **CH}.items():
 
 # 其他状态变量：仿真状态、传播损失数据、射线数据、特征声线时延/幅度等
 state.sim_status = "idle"               # idle / running / done / error:...
+state.env_upload_msg = ""               # .env 上传解析结果提示
 state.tl_data = "[]"                    # 传播损失矩阵 (JSON 字符串, 1D 向后兼容)
 state.tl_x = "[]"                       # 距离网格 (JSON 字符串)
 state.ray_data = "[]"                   # 射线轨迹数据 (JSON 字符串)
@@ -179,6 +180,54 @@ def on_run():
     state.dirty("sim_status")
 # 将回调注册到控制器，供按钮点击事件调用
 ctrl.on_run = on_run
+
+def on_env_upload(**kwargs):
+    """
+    上传 Bellhop .env 文件：解析后回填界面参数（不自动运行仿真，
+    用户检查后可手动点击「运行仿真」）。
+    """
+    from frontend.env_parser import parse_env, apply_env_to_state
+
+    files = kwargs.get("env_file") or kwargs.get("files")
+    if not files:
+        state.env_upload_msg = "未获取到上传文件"
+        state.dirty("env_upload_msg")
+        return
+    # VFileInput 的 v_model 为文件对象列表；兼容单个 dict
+    if isinstance(files, dict):
+        files = [files]
+    file_info = files[0] if files else None
+    if not file_info:
+        state.env_upload_msg = "未获取到上传文件"
+        state.dirty("env_upload_msg")
+        return
+
+    name = file_info.get("name", "unknown")
+    content = file_info.get("content", "")
+
+    # trame 上传的 content 通常为 base64 编码字符串，防御性解码
+    text = None
+    if isinstance(content, str):
+        try:
+            import base64
+            text = base64.b64decode(content).decode("utf-8", errors="replace")
+        except Exception:
+            text = content                      # 非 base64，直接当原文
+    elif isinstance(content, (bytes, bytearray)):
+        text = bytes(content).decode("utf-8", errors="replace")
+
+    if not text or not text.strip():
+        state.env_upload_msg = f"⚠️ 文件 {name} 为空或无法读取"
+        state.dirty("env_upload_msg")
+        return
+
+    parsed = parse_env(text)
+    msg = apply_env_to_state(state, parsed)
+    state.env_upload_msg = f"文件 {name}：{msg}"
+    state.flush()
+    # 场景刷新（水深/距离/源深等变化影响海面海底平面与标记位置）
+    update_scene(state)
+ctrl.on_env_upload = on_env_upload
 
 def on_data_update(data: dict):
     """

@@ -42,6 +42,26 @@ def build_signal_panel(state, ctrl):
 
     # 创建一张卡片，高度填充父容器
     with vuetify.VCard(classes="pa-4", style="height:100%; overflow-y:auto;") as card:
+        # ---- 导入 Bellhop .env 文件 ----
+        vuetify.VCardTitle("导入 Bellhop .env", classes="text-h6")
+
+        # 上传 .env 文件，解析后自动回填下方各参数（不自动运行）
+        vuetify.VFileInput(
+            label="上传 .env 文件",
+            v_model=("env_file", None),
+            accept=".env,.txt",
+            dense=True,
+            classes="mb-2",
+            change=ctrl.on_env_upload,
+        )
+
+        # 显示解析结果与警告（多行文本）
+        html.Div(
+            "{{ env_upload_msg }}",
+            classes="text-caption mb-3",
+            style="white-space: pre-line; color: #66bb6a;",
+        )
+
         # ---- 信号参数区域 ----
         vuetify.VCardTitle("信号参数", classes="text-h6")
 
