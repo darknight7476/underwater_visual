@@ -48,11 +48,11 @@ def build_signal_panel(state, ctrl):
         # 上传 .env 文件，解析后自动回填下方各参数（不自动运行）
         vuetify.VFileInput(
             label="上传 .env 文件",
-            v_model=("env_file", None),
+            v_model=("env_file", []),
             accept=".env,.txt",
             dense=True,
             classes="mb-2",
-            change=ctrl.on_env_upload,
+            # change=ctrl.on_env_upload,
         )
 
         # 显示解析结果与警告（多行文本）
@@ -161,7 +161,7 @@ def build_signal_panel(state, ctrl):
         )
 
         # ---- 海底与地形区域 ----
-        vuetify.VCardTitle("海底与地形", classes="text-h6 mt-2")
+        vuetify.VCardTitle("海底", classes="text-h6 mt-2")
 
         vuetify.VTextField(
             label="水深 (m)",
@@ -171,14 +171,19 @@ def build_signal_panel(state, ctrl):
             classes="mb-2"
         )
 
-        # 海底地形剖面 (range,depth 对)；非空时覆盖固定水深
-        vuetify.VTextField(
-            label="海底地形 (range,depth,...)",
-            v_model=("bathymetry", ""),
+        # 海底地形剖面 (.bty)：上传后覆盖固定水深
+        vuetify.VFileInput(
+            label="海底地形文件",
+            v_model=("bathymetry_file", []),
+            accept=".bty,.ati,.txt,.csv",
             dense=True,
             classes="mb-2",
-            placeholder="0,200,500,180,1000,200（空=固定水深）",
-            hint="非空时覆盖固定水深"
+            hint="非空时覆盖平海底"
+        )
+        html.Div(
+            "{{ bathymetry_upload_msg }}",
+            classes="text-caption mb-2",
+            style="white-space: pre-line; color: #66bb6a;",
         )
 
         vuetify.VSelect(
@@ -187,7 +192,7 @@ def build_signal_panel(state, ctrl):
             items=("depth_interp_items", []),
             dense=True,
             classes="mb-2",
-            disabled=("!bathymetry",)
+            disabled=("!bathymetry",)   # 上传文件并解析成功后才启用
         )
 
         vuetify.VTextField(
@@ -225,16 +230,21 @@ def build_signal_panel(state, ctrl):
         )
 
         # ---- 海面边界区域 ----
-        vuetify.VCardTitle("海面边界", classes="text-h6 mt-2")
+        vuetify.VCardTitle("海面", classes="text-h6 mt-2")
 
-        # 海面剖面 (range,height 对)；高度正值向上，空 = 平海面
-        vuetify.VTextField(
-            label="海面剖面 (range,height,...)",
-            v_model=("surface", ""),
+        # 海面剖面 (.ati)：上传后覆盖平海面；高度正值向上
+        vuetify.VFileInput(
+            label="海面剖面文件",
+            v_model=("surface_file", []),
+            accept=".bty,.ati,.txt,.csv",
             dense=True,
             classes="mb-2",
-            placeholder="0,0,500,1.5,1000,0（空=平海面，高度正值向上）",
             hint="非空时覆盖平海面"
+        )
+        html.Div(
+            "{{ surface_upload_msg }}",
+            classes="text-caption mb-3",
+            style="white-space: pre-line; color: #66bb6a;",
         )
 
         vuetify.VSelect(
@@ -243,7 +253,7 @@ def build_signal_panel(state, ctrl):
             items=("surface_interp_items", []),
             dense=True,
             classes="mb-3",
-            disabled=("!surface",)
+            disabled=("!surface",)   # 上传文件并解析成功后才启用
         )
 
         # ---- 射线参数区域 ----

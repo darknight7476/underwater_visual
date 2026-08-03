@@ -71,6 +71,10 @@ for k, v in {**SIG, **CH}.items():
 # 其他状态变量：仿真状态、传播损失数据、射线数据、特征声线时延/幅度等
 state.sim_status = "idle"               # idle / running / done / error:...
 state.env_upload_msg = ""               # .env 上传解析结果提示
+state.bathymetry_file = []              # 海底地形文件上传（VFileInput v_model）
+state.surface_file = []                 # 海面剖面文件上传（VFileInput v_model）
+state.bathymetry_upload_msg = ""        # 海底地形上传解析结果提示
+state.surface_upload_msg = ""           # 海面剖面上传解析结果提示
 state.tl_data = "[]"                    # 传播损失矩阵 (JSON 字符串, 1D 向后兼容)
 state.tl_x = "[]"                       # 距离网格 (JSON 字符串)
 state.ray_data = "[]"                   # 射线轨迹数据 (JSON 字符串)
@@ -181,13 +185,13 @@ def on_run():
 # 将回调注册到控制器，供按钮点击事件调用
 ctrl.on_run = on_run
 
+@state.change("env_file")
 def on_env_upload(**kwargs):
     """
     上传 Bellhop .env 文件：解析后回填界面参数（不自动运行仿真，
     用户检查后可手动点击「运行仿真」）。
     """
-    from frontend.env_parser import parse_env, apply_env_to_state
-
+    from frontend.parser import parse_env, apply_env_to_state, decode_upload_content
     files = kwargs.get("env_file") or kwargs.get("files")
     if not files:
         state.env_upload_msg = "未获取到上传文件"
@@ -203,18 +207,8 @@ def on_env_upload(**kwargs):
         return
 
     name = file_info.get("name", "unknown")
-    content = file_info.get("content", "")
-
     # trame 上传的 content 通常为 base64 编码字符串，防御性解码
-    text = None
-    if isinstance(content, str):
-        try:
-            import base64
-            text = base64.b64decode(content).decode("utf-8", errors="replace")
-        except Exception:
-            text = content                      # 非 base64，直接当原文
-    elif isinstance(content, (bytes, bytearray)):
-        text = bytes(content).decode("utf-8", errors="replace")
+    text = decode_upload_content(file_info.get("content", ""))
 
     if not text or not text.strip():
         state.env_upload_msg = f"⚠️ 文件 {name} 为空或无法读取"
@@ -228,6 +222,28 @@ def on_env_upload(**kwargs):
     # 场景刷新（水深/距离/源深等变化影响海面海底平面与标记位置）
     update_scene(state)
 ctrl.on_env_upload = on_env_upload
+
+def _handle_profile_upload(state, key, msg_key, files):
+    """地形/海面剖面上传：解析文件并回填 state.<key>，返回是否成功"""
+    from frontend.parser import load_profile_upload
+    vals, msg = load_profile_upload(files)
+    if msg:
+        setattr(state, msg_key, msg)
+    if vals:
+        setattr(state, key, ",".join(f"{v:g}" for v in vals))
+    state.flush()
+    update_scene(state)                          # 刷新 3D 地形/海面折线
+    return bool(vals)
+
+@state.change("bathymetry_file")
+def on_bathymetry_upload(**kwargs):
+    _handle_profile_upload(state, "bathymetry", "bathymetry_upload_msg",
+                           kwargs.get("bathymetry_file"))
+
+@state.change("surface_file")
+def on_surface_upload(**kwargs):
+    _handle_profile_upload(state, "surface", "surface_upload_msg",
+                           kwargs.get("surface_file"))
 
 def on_data_update(data: dict):
     """
@@ -341,7 +357,7 @@ with VAppLayout(server, full_height=True) as layout:
 
                 # 右栏 (3/12) : 图表显示 (内部滚动)
                 with vuetify.VCol(cols=3, classes="pa-2", style="height: 100%; overflow-y:auto; "):
-                    html.H3("Channel Response", classes="text-h6 mb-2")
+                    html.H3("信道响应", classes="text-h6 mb-2")
                     vuetify.VDivider(classes="mb-2")
                     html.Div("声速剖面", classes="text-body-2 mb-1")
                     # 使用 v-bind:src 绑定到 state.ssp_chart_src，动态显示图片

@@ -122,7 +122,7 @@ class BellhopArlpySimulator:
         surf_interp = {"linear": uwapm.linear,
                        "curvilinear": uwapm.curvilinear}.get(
                            ch.surface_interp, uwapm.linear)
-        print(ssp_interp)
+        # print(ssp_interp)
         # -- 剖面类参数：bathymetry / surface / 声源指向性 ----------------
         bathy = self._parse_profile(list(ch.bathymetry))
         if bathy is not None:
