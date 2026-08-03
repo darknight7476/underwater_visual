@@ -89,6 +89,10 @@ state.tl_2d_coherent = "[]"             # 2D 相干 TL 场数据
 state.ssp_chart_src = ""                # SSP 图表的 Base64 图片源
 state.multipath_chart_src = ""          # 多径到达图的 Base64 图片源
 state.ir_heatmap_src = ""               # 多径冲激响应热力图的 Base64 图片源
+state.dsp_snr = ""                      # 可选 AWGN 信噪比 (dB)，空 = 无噪声
+state.dsp_chart_src = ""                # 信号处理图表 (匹配滤波) 的 Base64 图片源
+state.dsp_stats = "信号处理：运行仿真后自动生成"  # 信号处理统计文本
+state.dsp_dialog = False                # 信号处理大图弹窗开关
 state.ray_mode = "all"                  # 声线显示模式: "off" / "all" / "eigen"
 state.tl_mode = "incoherent"            # TL 显示模式: "off" / "incoherent" / "coherent"
 
@@ -184,6 +188,57 @@ def on_run():
     state.dirty("sim_status")
 # 将回调注册到控制器，供按钮点击事件调用
 ctrl.on_run = on_run
+
+def on_dsp(**kwargs):
+    """
+    调用后端 /api/dsp/process 执行信号处理（匹配滤波/脉冲压缩），
+    基于当前本征声线数据与波形参数，结果更新到 dsp_chart_src / dsp_stats。
+    """
+    import requests, json
+    try:
+        delays = json.loads(state.eigen_delays)
+        amps = json.loads(state.eigen_amps)
+    except Exception:
+        delays, amps = [], []
+    if not delays or len(delays) != len(amps):
+        state.dsp_chart_src = ""
+        state.dsp_stats = "⚠️ 暂无本征声线数据，请先运行仿真"
+        state.flush()
+        return
+    payload = {
+        "signal": {
+            "frequency": float(state.frequency),
+            "bandwidth": float(state.bandwidth),
+            "duration": float(state.duration),
+            "waveform": str(state.waveform),
+        },
+        "delays": delays,
+        "amps": amps,
+        "snr_db": str(state.dsp_snr).strip() or None,
+    }
+    try:
+        r = requests.post("http://127.0.0.1:8000/api/dsp/process",
+                          json=payload, timeout=30)
+        r.raise_for_status()
+        res = r.json()
+        state.dsp_chart_src = res["chart"]
+        state.dsp_stats = res["stats"]
+    except Exception as e:
+        state.dsp_stats = f"⚠️ 信号处理失败: {e}"
+    state.flush()
+ctrl.on_dsp = on_dsp
+
+def on_dsp_zoom():
+    """点击信号处理小图 → 打开大图弹窗"""
+    state.dsp_dialog = True
+    state.dirty("dsp_dialog")
+ctrl.on_dsp_zoom = on_dsp_zoom
+
+def on_dsp_close():
+    """关闭信号处理大图弹窗"""
+    state.dsp_dialog = False
+    state.dirty("dsp_dialog")
+ctrl.on_dsp_close = on_dsp_close
 
 @state.change("env_file")
 def on_env_upload(**kwargs):
@@ -335,6 +390,8 @@ def on_data_update(data: dict):
     state.flush()
     # 更新 3D 场景（需确保其内部不再修改 ssp_chart_src 等字段，否则会覆盖）
     update_scene(state)
+    # 自动触发信号处理（匹配滤波），基于新到的本征声线数据
+    on_dsp()
 ctrl.on_data_update = on_data_update        # 注册到控制器，供 Redis 订阅模块调用
 
 
@@ -366,6 +423,40 @@ with VAppLayout(server, full_height=True) as layout:
                     html.Img(v_bind_src=("multipath_chart_src", ""), style="width:100%;max-height:150px;")
                     html.Div("冲激响应热力图", classes="text-body-2 mt-3 mb-1")
                     html.Img(v_bind_src=("ir_heatmap_src", ""), style="width:100%;max-height:280px;")
+                    html.Div("信号处理 (匹配滤波)", classes="text-body-2 mt-3 mb-1")
+                    html.Img(
+                        v_bind_src=("dsp_chart_src", ""),
+                        style="width:100%; cursor:zoom-in;",
+                        click=ctrl.on_dsp_zoom,
+                    )
+                    html.Div(
+                        "{{ dsp_stats }}",
+                        classes="text-caption grey--text mb-2",
+                        style="white-space: pre-line;"
+                    )
+                    # 信号处理大图弹窗：点击小图打开，点击遮罩或「关闭」退出
+                    with vuetify.VDialog(
+                        v_model=("dsp_dialog", False),
+                        max_width="90%",
+                        scrollable=True,
+                    ):
+                        with vuetify.VCard():
+                            with vuetify.VCardTitle(
+                                "信号处理 (匹配滤波)",
+                                classes="text-h6"
+                            ):
+                                pass
+                            html.Img(
+                                v_bind_src=("dsp_chart_src", ""),
+                                style="width:100%;",
+                            )
+                            with vuetify.VCardActions():
+                                vuetify.VBtn(
+                                    "关闭",
+                                    click=ctrl.on_dsp_close,
+                                    color="primary",
+                                    text=True,
+                                )
 
 
 

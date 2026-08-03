@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .redis_client import RedisClient               # Redis 客户端封装（异步）
 from .api.signal_router import signal_router        # 信号生成相关路由
 from .api.sim_router import sim_router              # 仿真运行相关路由
+from .api.dsp_router import dsp_router              # 信号处理路由 (匹配滤波等)
 from .api import ws as ws_module                    # WebSocket 处理模块
 from .worker import start_worker                    # 后台工作线程/协程启动函数
 
@@ -66,6 +67,7 @@ app.add_middleware(
 # 注册路由
 app.include_router(signal_router)
 app.include_router(sim_router)
+app.include_router(dsp_router)
 
 
 @app.websocket("/ws")

@@ -296,6 +296,28 @@ def build_signal_panel(state, ctrl):
             hint="发射角与相对声源级 (dB)"
         )
 
+        # ---- 信号处理区域 ----
+        vuetify.VCardTitle("信号处理", classes="text-h6 mt-2")
+
+        # 可选 AWGN：空 = 无噪声；数字 = 相对最强路径的信噪比 (dB)
+        vuetify.VTextField(
+            label="AWGN SNR (dB，空=无噪声)",
+            v_model=("dsp_snr", ""),
+            type="number",
+            dense=True,
+            classes="mb-2",
+            placeholder="如 10（相对最强路径）",
+        )
+
+        # 调用后端 /api/dsp/process，基于本征声线做匹配滤波/脉冲压缩
+        vuetify.VBtn(
+            "信号处理分析",
+            click=ctrl.on_dsp,
+            color="secondary",
+            block=True,
+            classes="mb-2"
+        )
+
         # ---- 3D 显示选项 ----
         vuetify.VCardTitle("3D 显示选项", classes="text-h6 mt-2")
 

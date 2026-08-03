@@ -33,7 +33,9 @@ def _fig_to_src(fig):
     """
 
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", transparent=True)
+    # 白底不透明：避免深色卡片/弹窗遮罩下图片透明区域透出背景
+    fig.savefig(buf, format="png", bbox_inches="tight", transparent=False,
+                facecolor="white")
     buf.seek(0)
     src = base64.b64encode(buf.read()).decode()
     plt.close(fig)              # 关闭图形释放内存
