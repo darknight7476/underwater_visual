@@ -73,3 +73,7 @@ SimRegistry.register("bellhop", _bh.BellhopSimulator())
 # ── arlpy 驱动的 Bellhop 求解器 (调用本地 bellhop.exe) ──
 from . import bellhop_arlpy as _bha
 SimRegistry.register("bellhop_arlpy", _bha.BellhopArlpySimulator())
+
+# ── aubellhop 驱动的 Bellhop 求解器 (arlpy 后继库, 调用本地 bellhop.exe) ──
+from . import bellhop_aubellhop as _bhau
+SimRegistry.register("bellhop_aubellhop", _bhau.BellhopAubellhopSimulator())

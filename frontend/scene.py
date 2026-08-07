@@ -256,7 +256,7 @@ def update_scene(state):
                         print(f"[Scene] eigenray filter error: {e}")
 
                 # 分批处理声线（每批最多 30 条），避免单帧开销过大
-                RAY_BATCH = 3000
+                RAY_BATCH = 30
                 for batch_start in range(0, len(ray_start_idx), RAY_BATCH):
                     batch_end = min(batch_start + RAY_BATCH, len(ray_start_idx))
                     for ri in range(batch_start, batch_end):

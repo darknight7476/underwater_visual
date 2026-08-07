@@ -51,7 +51,7 @@ async def run_simulation(body: dict):
         req = pb.SimulationRequest()
 
         # ----- 2. 填充 source 字段 -----
-        req.source = body.get("source", "bellhop")
+        req.source = body.get("source", "bellhop_arlpy")
 
         # ----- 3. 填充信号参数 (SignalParams) -----
         sig = body.get("signal", {})

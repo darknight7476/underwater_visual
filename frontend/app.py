@@ -146,7 +146,7 @@ def on_run():
     # 解析 SSP 字符串为浮点数列表
     ssp_list = _parse_flat(state.ssp)
 
-    payload = {"source": "bellhop_arlpy",             # 指定使用 Bellhop 声学模型
+    payload = {"source": "bellhop_aubellhop",             # 指定使用 Bellhop 声学模型
         "signal": {
             "frequency": float(state.frequency),
             "bandwidth": float(state.bandwidth),
