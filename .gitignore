@@ -5,6 +5,10 @@
 .idea/
 .vscode/
 venv/
+result/
 CLAUDE.md
 .claude/
 IMPLEMENTATION_THINKING.md
+.git/
+optim.md
+*.pyc

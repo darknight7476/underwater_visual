@@ -77,3 +77,10 @@ SimRegistry.register("bellhop_arlpy", _bha.BellhopArlpySimulator())
 # ── aubellhop 驱动的 Bellhop 求解器 (arlpy 后继库, 调用本地 bellhop.exe) ──
 from . import bellhop_aubellhop as _bhau
 SimRegistry.register("bellhop_aubellhop", _bhau.BellhopAubellhopSimulator())
+<<<<<<< HEAD
+=======
+
+# ── COMSOL 2D 轴对称平面波散射求解器 (MPh 子进程, COMSOL 6.2) ──
+from . import comsol_scatter as _cs
+SimRegistry.register("comsol_scatter", _cs.ComsolScatterSimulator())
+>>>>>>> e8eee2b (v6)

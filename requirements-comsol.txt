@@ -1,0 +1,8 @@
+# COMSOL 散射求解器可选依赖
+# 注意：MPh 需要 Python >= 3.10，不能安装到 Python 3.9 的主环境。
+# 建议安装到 3.12 环境，并在启动后端/求解时设置：
+#   COMSOL_PYTHON=D:/conda/envs/bellhop/python.exe
+MPh>=1.4
+JPype1>=1.5
+numpy
+protobuf>=6.31.1

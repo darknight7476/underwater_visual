@@ -96,6 +96,25 @@ async def run_simulation(body: dict):
         for v in ch.get("tx_directionality", []):
             req.channel.tx_directionality.append(float(v))
 
+        # ---- COMSOL 散射参数 (v2026-10) ----
+        # Bellhop 请求不携带此块，保留默认值即可（Bellhop 求解器忽略它）
+        sc = body.get("scatter", {}) or {}
+        req.scatter.geometry_type = str(sc.get("geometry_type", "sphere"))
+        req.scatter.radius = float(sc.get("radius", 0.5))
+        req.scatter.length = float(sc.get("length", 1.0))
+        req.scatter.z_center = float(sc.get("z_center", 0.0))
+        req.scatter.sound_speed = float(sc.get("sound_speed", 1500.0))
+        req.scatter.density = float(sc.get("density", 1000.0))
+        req.scatter.domain_radius = float(sc.get("domain_radius", 0.0))
+        req.scatter.pml_thickness = float(sc.get("pml_thickness", 0.0))
+        req.scatter.mesh_hmax = float(sc.get("mesh_hmax", 0.0))
+        req.scatter.n_angles = int(sc.get("n_angles", 181))
+        req.scatter.n_field_r = int(sc.get("n_field_r", 129))
+        req.scatter.n_field_z = int(sc.get("n_field_z", 129))
+        req.scatter.n_rays = int(sc.get("n_rays", 9))
+        req.scatter.impedance = float(sc.get("impedance", 0.0))
+        req.scatter.max_bounces = int(sc.get("max_bounces", 1))
+
         # ----- 5. 波束形成相干/非相干标志 -----
         req.coherent = bool(body.get("coherent", False))
 

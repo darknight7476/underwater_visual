@@ -109,6 +109,24 @@ async def redis_to_ws():
                 "tl_2d": list(res.tl_2d),
                 "eigenray_delays": list(res.eigenray_delays),
                 "eigenray_amps": list(res.eigenray_amps),
+                "ir_depths": list(res.ir_depths),
+                "ir_delays": list(res.ir_delays),
+                "ir_grid": list(res.ir_grid),
+                "tl_2d_coherent": list(res.tl_2d_coherent),
+                "ray_surface_bounces": list(res.ray_surface_bounces),
+                "ray_bottom_bounces": list(res.ray_bottom_bounces),
+                "eigenray_ray_indices": list(res.eigenray_ray_indices),
+                # COMSOL 散射结果
+                "scatter_angles": list(res.scatter_angles),
+                "scatter_pattern": list(res.scatter_pattern),
+                "scatter_field": list(res.scatter_field),
+                "scatter_field_r": list(res.scatter_field_r),
+                "scatter_field_z": list(res.scatter_field_z),
+                "scatter_field_nr": res.scatter_field_nr,
+                "scatter_field_nz": res.scatter_field_nz,
+                "scatter_rays": list(res.scatter_rays),
+                "scatter_ray_sizes": list(res.scatter_ray_sizes),
+                "error": res.error,
                 "dimension": res.dimension
             })
             # 广播给所有 WebSocket 客户端

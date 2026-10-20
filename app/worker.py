@@ -15,6 +15,7 @@ import asyncio
 from .protocol import pb, SIM_REQUEST, SIM_RESULT, SIM_STATUS
 from .redis_client import RedisClient
 from .sim import SimRegistry
+from .ray_export import save_rays_csv
 
 
 async def consume_loop(redis: RedisClient):
@@ -29,6 +30,7 @@ async def consume_loop(redis: RedisClient):
            - 调用 SimRegistry.dispatch 执行仿真
            - 发布 SimulationResult
            - 发布 "done" 或 "failed" 状态更新
+           - 自动将声线轨迹保存为 result/rays_<sim_id>.csv
 
         :param redis: RedisClient 实例（通常由 fork 创建，不共享连接）
         """
@@ -55,12 +57,34 @@ async def consume_loop(redis: RedisClient):
             result = await SimRegistry.dispatch(req)
 
             # --- 3. 发送结果 (SIM_RESULT) ---
+            # 求解器可能返回带 error 的结果（例如 COMSOL 失败）；仍发布结果，
+            # 以便前端能显示具体错误，而不是只收到一个不可见的 failed 状态。
             await redis.publish(SIM_RESULT, result.SerializeToString())
 
-            # --- 4. 发送 "done" 状态 ---
-            status.status = "done"
-            status.progress = 1.0
+            # --- 4. 发送 "done" / "failed" 状态 ---
+            if getattr(result, "error", ""):
+                status.status = "failed"
+                status.progress = 0.0
+            else:
+                status.status = "done"
+                status.progress = 1.0
             await redis.publish(SIM_STATUS, status.SerializeToString())
+
+            # --- 5. 自动保存声线数据 (CSV -> 项目根目录 result/) ---
+            # 导出失败不影响仿真结果发布。
+            # 散射声线的分组约定与 Bellhop 不同，跳过通用导出。
+            if result.source == "comsol_scatter":
+                print("[Worker] comsol_scatter result, Bellhop ray CSV skipped")
+            else:
+                try:
+                    path = save_rays_csv(result)
+                    if path is not None:
+                        print(f"[Worker] rays saved: {path}")
+                    else:
+                        print("[Worker] no ray data, CSV skipped")
+                except Exception as e:
+                    print(f"[Worker] ray export warning: {e}")
+
             print(f"[Worker] done result={result.id}")
         except Exception as e:
             # --- 若出错，发送 "failed" 状态 ---

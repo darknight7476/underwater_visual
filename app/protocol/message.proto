@@ -32,11 +32,31 @@ message ChannelConfig {
   repeated double tx_directionality = 19; // 声源指向性 [angle0,dB0,...], 空 = 全向
 }
 
+// ── COMSOL 平面波散射参数 (v2026-10) ──────────────────────────
+message ScatterConfig {
+  string geometry_type = 1;   // sphere | cylinder | capsule
+  double radius = 2;          // m，球/圆柱/胶囊半径
+  double length = 3;          // m，圆柱/胶囊总长
+  double z_center = 4;        // m，散射体中心在 z 轴上的位置
+  double sound_speed = 5;     // m/s，介质声速，默认 1500
+  double density = 6;         // kg/m^3，介质密度，默认 1000
+  double domain_radius = 7;   // m，PML 内边界半径，0 = 自动
+  double pml_thickness = 8;   // m，PML 厚度，0 = 自动
+  double mesh_hmax = 9;       // m，最大网格尺寸，0 = 自动
+  int32 n_angles = 10;        // 指向性采样数，默认 181
+  int32 n_field_r = 11;       // 场网格 r 方向点数，默认 129
+  int32 n_field_z = 12;       // 场网格 z 方向点数，默认 129
+  int32 n_rays = 13;          // 声线条数，默认 9
+  double impedance = 14;      // Pa*s/m，0 = 声硬边界
+  int32 max_bounces = 15;     // v1 固定为 1
+}
+
 message SimulationRequest {
   string source = 1;
   SignalParams signal = 2;
   ChannelConfig channel = 3;
   bool coherent = 4;                // true=相干, false=非相干
+  ScatterConfig scatter = 5;        // 仅 comsol_scatter 使用
 }
 
 message SimulationResult {
@@ -64,6 +84,21 @@ message SimulationResult {
 
   // ── 声线显示模式支持 (v2026-07) ──────────────────────────────
   repeated int32  eigenray_ray_indices    = 26;  // 本征声线对应的射线组索引
+
+  // 已废弃字段号，禁止复用
+  reserved 18 to 21, 24, 25;
+
+  // ── COMSOL 散射结果 (v2026-10) ──────────────────────────────
+  repeated double scatter_angles = 27;      // deg，0..360（0=前向，180=后向）
+  repeated double scatter_pattern = 28;     // dB，TS = 20*log10(r*|p_sc|/|p_inc|)
+  repeated double scatter_field = 29;       // Pa，行优先 index = iz*nr + ir
+  repeated double scatter_field_r = 30;     // m，nr 个，递增
+  repeated double scatter_field_z = 31;     // m，nz 个，递增
+  int32 scatter_field_nr = 32;
+  int32 scatter_field_nz = 33;
+  repeated double scatter_rays = 34;        // 扁平 x,y,z（局部坐标）
+  repeated int32 scatter_ray_sizes = 35;    // 每条声线的点数，sum(sizes)*3 == len(rays)
+  string error = 36;                        // 成功为空；失败为可读错误
 }
 
 message StatusUpdate {

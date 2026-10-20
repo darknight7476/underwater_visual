@@ -77,6 +77,17 @@ async def get_result(sim_id: str):
                 "ir_delays": list(res.ir_delays),
                 "ir_grid": list(res.ir_grid),
                 "tl_2d_coherent": list(res.tl_2d_coherent),
+                # COMSOL 散射结果
+                "scatter_angles": list(res.scatter_angles),
+                "scatter_pattern": list(res.scatter_pattern),
+                "scatter_field": list(res.scatter_field),
+                "scatter_field_r": list(res.scatter_field_r),
+                "scatter_field_z": list(res.scatter_field_z),
+                "scatter_field_nr": res.scatter_field_nr,
+                "scatter_field_nz": res.scatter_field_nz,
+                "scatter_rays": list(res.scatter_rays),
+                "scatter_ray_sizes": list(res.scatter_ray_sizes),
+                "error": res.error,
             }
 
     # 遍历完所有消息仍未找到匹配

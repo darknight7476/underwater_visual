@@ -79,7 +79,10 @@ def start_redis_subscriber(server):
 
                                 # 构造 Python 字典，供前端使用
                                 data = {
-                                    "id": res.id, "tl": list(res.tl),
+                                    "id": res.id,
+                                    "source": res.source,
+                                    "error": res.error,
+                                    "tl": list(res.tl),
                                     "range_grid": list(res.range_grid),
                                     "depth_grid": list(res.depth_grid),
                                     "tl_2d": list(res.tl_2d),
@@ -95,6 +98,16 @@ def start_redis_subscriber(server):
                                     "ray_bottom_bounces": list(res.ray_bottom_bounces),
                                     # ── 声线显示模式支持 (v2026-07) ──
                                     "eigenray_ray_indices": list(res.eigenray_ray_indices),
+                                    # ── COMSOL 散射结果 (v2026-10) ──
+                                    "scatter_angles": list(res.scatter_angles),
+                                    "scatter_pattern": list(res.scatter_pattern),
+                                    "scatter_field": list(res.scatter_field),
+                                    "scatter_field_r": list(res.scatter_field_r),
+                                    "scatter_field_z": list(res.scatter_field_z),
+                                    "scatter_field_nr": res.scatter_field_nr,
+                                    "scatter_field_nz": res.scatter_field_nz,
+                                    "scatter_rays": list(res.scatter_rays),
+                                    "scatter_ray_sizes": list(res.scatter_ray_sizes),
                                 }
 
                                 # 调用在主 app 中注册的回调，更新 Trame state

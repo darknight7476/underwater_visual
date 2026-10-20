@@ -188,3 +188,112 @@ def build_ir_heatmap_chart_src(state):
 
     fig.tight_layout()
     return _fig_to_src(fig)
+
+
+# ── COMSOL 散射图表 (v2026-10) ─────────────────────────────────
+
+def _json_list(value):
+    """安全解析 Trame state 中的 JSON 字符串列表。"""
+    try:
+        if value is None or value == "" or value == "[]":
+            return []
+        return json.loads(value)
+    except Exception:
+        return []
+
+
+def _scatterer_outline(ax, state):
+    """在 matplotlib 坐标轴上绘制散射体轮廓。"""
+    from matplotlib.patches import Arc, Circle, Rectangle
+
+    try:
+        gt = str(getattr(state, "sc_geometry_type", "sphere"))
+        r = float(getattr(state, "sc_radius", 0.5))
+        length = float(getattr(state, "sc_length", 2.0 * r))
+        zc = float(getattr(state, "sc_z_center", 0.0))
+    except Exception:
+        return
+    kw = dict(fill=False, edgecolor="#212121", linewidth=1.2)
+    if gt == "sphere" or (gt == "capsule" and length <= 2.0 * r + 1e-12):
+        ax.add_patch(Circle((0.0, zc), r, **kw))
+    elif gt == "cylinder":
+        ax.add_patch(Rectangle((-r, zc - length / 2.0), 2.0 * r, length, **kw))
+    else:
+        half_cyl = max(length / 2.0 - r, 0.0)
+        ax.add_patch(Rectangle((-r, zc - half_cyl), 2.0 * r, 2.0 * half_cyl, **kw))
+        ax.add_patch(Arc((0.0, zc - half_cyl), 2.0 * r, 2.0 * r,
+                         theta1=180, theta2=360, **kw))
+        ax.add_patch(Arc((0.0, zc + half_cyl), 2.0 * r, 2.0 * r,
+                         theta1=0, theta2=180, **kw))
+
+
+def build_scatter_polar_chart_src(state):
+    """散射指向性/目标强度极坐标图 (0°=前向, 180°=后向)。"""
+    angles = _json_list(getattr(state, "scatter_angles", "[]"))
+    pattern = _json_list(getattr(state, "scatter_pattern", "[]"))
+    if not angles or len(angles) != len(pattern):
+        return ""
+    theta = np.deg2rad(np.asarray(angles, dtype=float))
+    r = np.asarray(pattern, dtype=float)
+    valid = np.isfinite(theta) & np.isfinite(r)
+    if not valid.any():
+        return ""
+    theta, r = theta[valid], r[valid]
+
+    fig = plt.figure(figsize=(4.5, 3.5))
+    ax = fig.add_subplot(111, polar=True)
+    ax.plot(theta, r, color="#2196f3", linewidth=1.5)
+    ax.set_theta_zero_location("N")
+    ax.set_theta_direction(-1)          # 顺时针
+    rmax = float(np.nanmax(r)) + 1.0
+    ax.set_rlim(rmax - 40.0, rmax)
+    ax.set_title("Bistatic target strength (dB)", pad=14)
+    ax.tick_params(labelsize=7)
+    fig.tight_layout()
+    return _fig_to_src(fig)
+
+
+def build_scatter_field_chart_src(state):
+    """散射声压场 |p_sc| 的 (x,z) 剖面热力图（轴对称镜像）。"""
+    r = _json_list(getattr(state, "scatter_field_r", "[]"))
+    z = _json_list(getattr(state, "scatter_field_z", "[]"))
+    flat = _json_list(getattr(state, "scatter_field", "[]"))
+    try:
+        nr = int(getattr(state, "scatter_field_nr", 0))
+        nz = int(getattr(state, "scatter_field_nz", 0))
+    except Exception:
+        return ""
+    if not r or not z or not flat or nr <= 0 or nz <= 0:
+        return ""
+    if len(r) != nr or len(z) != nz or len(flat) != nr * nz:
+        return ""
+
+    r_arr = np.asarray(r, dtype=float)
+    z_arr = np.asarray(z, dtype=float)
+    field = np.asarray(flat, dtype=float).reshape(nz, nr)
+    db = 20.0 * np.log10(np.maximum(np.abs(field), 1e-12))
+    if not np.isfinite(db).any():
+        return ""
+
+    # 轴对称：把 r>=0 的场镜像到 x<0，显示完整剖面
+    if r_arr[0] == 0.0:
+        x = np.concatenate([-r_arr[::-1][1:], r_arr])
+        db_m = np.concatenate([db[:, ::-1][:, 1:], db], axis=1)
+    else:
+        x = np.concatenate([-r_arr[::-1], r_arr])
+        db_m = np.concatenate([db[:, ::-1], db], axis=1)
+
+    vmax = float(np.nanmax(db_m))
+    vmin = vmax - 60.0
+    fig, ax = plt.subplots(figsize=(4.5, 3.6))
+    pc = ax.pcolormesh(x, z_arr, db_m, shading="auto",
+                       cmap="viridis", vmin=vmin, vmax=vmax)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel("x (m)")
+    ax.set_ylabel("z (m)")
+    ax.set_title("Scattered pressure |p_sc|", pad=8)
+    _scatterer_outline(ax, state)
+    cbar = fig.colorbar(pc, ax=ax, pad=0.02, shrink=0.85)
+    cbar.set_label("dB re 1 Pa")
+    fig.tight_layout()
+    return _fig_to_src(fig)

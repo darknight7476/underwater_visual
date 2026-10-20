@@ -23,8 +23,14 @@ from trame.ui.vuetify import VAppLayout           # Vuetify 风格的布局
 from trame.widgets import vuetify, html           # 界面元素
 from frontend.signal_panel import build_signal_panel        # 左侧信号控制面板
 from frontend.scene import build_scene, update_scene        # 中间场景可视化 (构建与更新)
-from frontend.charts import build_ssp_chart_src, build_multipath_chart_src, build_ir_heatmap_chart_src      # 生成图表 Base64 数据
+from frontend.charts import (build_ssp_chart_src, build_multipath_chart_src,
+                             build_ir_heatmap_chart_src,
+                             build_scatter_polar_chart_src,
+                             build_scatter_field_chart_src)      # 生成图表 Base64 数据
 from frontend.redis_hook import start_redis_subscriber      # 启动 Redis 订阅线程
+
+# 后端 API 地址（可用环境变量覆盖，便于测试/部署）
+API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 
 # 获取状态和控制器对象
 state, ctrl = server.state, server.controller
@@ -106,6 +112,41 @@ state.filter_bottom_bounces_max = 2     # 海底反射次数上限
 
 state.eigenray_ray_indices = "[]"       # 本征声线对应的射线组索引
 
+# ── 求解器 / COMSOL 散射状态 (v2026-10) ──────────────────────────
+state.sim_source = "bellhop_arlpy"
+state.sim_source_items = ["bellhop_arlpy","comsol_scatter"]
+
+state.sc_geometry_type = "sphere"
+state.sc_geometry_items = ["sphere", "cylinder", "capsule"]
+state.sc_radius = 0.5
+state.sc_length = 1.0
+state.sc_z_center = 0.0
+state.sc_sound_speed = 1500.0
+state.sc_density = 1000.0
+state.sc_domain_radius = 0.0
+state.sc_pml_thickness = 0.0
+state.sc_mesh_hmax = 0.0
+state.sc_n_angles = 181
+state.sc_n_field_r = 129
+state.sc_n_field_z = 129
+state.sc_n_rays = 9
+state.sc_impedance = 0.0
+
+state.result_view = "channel"           # channel | scatter
+state.scatter_angles = "[]"
+state.scatter_pattern = "[]"
+state.scatter_field = "[]"
+state.scatter_field_r = "[]"
+state.scatter_field_z = "[]"
+state.scatter_field_nr = 0
+state.scatter_field_nz = 0
+state.scatter_rays = "[]"
+state.scatter_ray_sizes = "[]"
+state.scatter_polar_chart_src = ""
+state.scatter_field_chart_src = ""
+state.scatter_status = ""
+state.error_msg = ""
+
 
 def on_show_toggle(**kwargs):
     """
@@ -126,6 +167,12 @@ state.change("filter_rays_enabled")(on_filter_change)
 state.change("filter_surface_bounces_max")(on_filter_change)
 state.change("filter_bottom_bounces_max")(on_filter_change)
 
+def on_source_change(**kwargs):
+    """切换仿真引擎时同步中间 3D 视图模式（不重置已有结果）。"""
+    state.result_view = "scatter" if str(state.sim_source) == "comsol_scatter" else "channel"
+    update_scene(state)
+state.change("sim_source")(on_source_change)
+
 def _parse_flat(text):
     """
     解析逗号分隔的数值文本为浮点数列表；空或非法输入返回 []
@@ -136,17 +183,45 @@ def _parse_flat(text):
     except Exception:
         return []
 
+# 点击「运行仿真」时需要清空的上一轮结果状态
+# (SSP 图来自输入参数，不属于仿真结果，保留)
+_RESULT_RESET = {
+    # 3D 场景：传播损失与声线
+    "tl_data": "[]", "tl_x": "[]", "depth_grid": "[]",
+    "tl_2d": "[]", "tl_2d_coherent": "[]",
+    "ray_data": "[]",
+    "ray_surface_bounces": "[]", "ray_bottom_bounces": "[]",
+    "eigenray_ray_indices": "[]",
+    # 右栏图表与信号处理
+    "eigen_delays": "[]", "eigen_amps": "[]",
+    "ir_depths": "[]", "ir_delays": "[]", "ir_grid": "[]",
+    "multipath_chart_src": "", "ir_heatmap_src": "",
+    "dsp_chart_src": "", "dsp_stats": "信号处理：运行仿真后自动生成",
+    # COMSOL 散射结果
+    "scatter_angles": "[]", "scatter_pattern": "[]",
+    "scatter_field": "[]", "scatter_field_r": "[]", "scatter_field_z": "[]",
+    "scatter_field_nr": 0, "scatter_field_nz": 0,
+    "scatter_rays": "[]", "scatter_ray_sizes": "[]",
+    "scatter_polar_chart_src": "", "scatter_field_chart_src": "",
+    "scatter_status": "", "error_msg": "",
+}
+
 def on_run():
     """
     点击「运行」按钮时触发的回调函数
-    将当前界面上的所有参数打包成 JSON，通过 HTTP POST 发送给后端 /api/sim/run
+    先清除上一轮仿真结果，再将当前界面上的所有参数打包成 JSON，
+    通过 HTTP POST 发送给后端 /api/sim/run
     :return:
     """
     import requests
     # 解析 SSP 字符串为浮点数列表
     ssp_list = _parse_flat(state.ssp)
 
+<<<<<<< HEAD
     payload = {"source": "bellhop_aubellhop",             # 指定使用 Bellhop 声学模型
+=======
+    payload = {"source": str(state.sim_source),       # 当前选择的仿真引擎
+>>>>>>> e8eee2b (v6)
         "signal": {
             "frequency": float(state.frequency),
             "bandwidth": float(state.bandwidth),
@@ -177,10 +252,38 @@ def on_run():
             "tx_directionality": _parse_flat(state.tx_directionality)
         }
     }
+
+    # COMSOL 散射模式附加参数（Bellhop 引擎不发送 scatter 块）
+    if str(state.sim_source) == "comsol_scatter":
+        payload["scatter"] = {
+            "geometry_type": str(state.sc_geometry_type),
+            "radius": float(state.sc_radius),
+            "length": float(state.sc_length),
+            "z_center": float(state.sc_z_center),
+            "sound_speed": float(state.sc_sound_speed),
+            "density": float(state.sc_density),
+            "domain_radius": float(state.sc_domain_radius),
+            "pml_thickness": float(state.sc_pml_thickness),
+            "mesh_hmax": float(state.sc_mesh_hmax),
+            "n_angles": int(state.sc_n_angles),
+            "n_field_r": int(state.sc_n_field_r),
+            "n_field_z": int(state.sc_n_field_z),
+            "n_rays": int(state.sc_n_rays),
+            "impedance": float(state.sc_impedance),
+            "max_bounces": 1,
+        }
+
+    # ---- 清除上一轮仿真结果并立即刷新界面 ----
+    state.update(_RESULT_RESET)
+    state.result_view = "scatter" if str(state.sim_source) == "comsol_scatter" else "channel"
+    state.sim_status = "running"        # 立即显示为正在运行
+    state.flush()
+    # 重绘 3D 场景：清除旧声线/TL，只保留海面、海底与声源/接收器
+    update_scene(state)
+
     try:
         # 向后端发送仿真请求 (超时 5 秒)
-        r = requests.post("http://127.0.0.1:8000/api/sim/run", json=payload, timeout=5)
-        state.sim_status = "running"    # 标记为正在运行
+        r = requests.post(f"{API_BASE_URL}/api/sim/run", json=payload, timeout=5)
     except Exception as e:
         state.sim_status = f"error: {e}"
 
@@ -202,7 +305,7 @@ def on_dsp(**kwargs):
         delays, amps = [], []
     if not delays or len(delays) != len(amps):
         state.dsp_chart_src = ""
-        state.dsp_stats = "⚠️ 暂无本征声线数据，请先运行仿真"
+        state.dsp_stats = "暂无本征声线数据，请先运行仿真"
         state.flush()
         return
     payload = {
@@ -217,14 +320,14 @@ def on_dsp(**kwargs):
         "snr_db": str(state.dsp_snr).strip() or None,
     }
     try:
-        r = requests.post("http://127.0.0.1:8000/api/dsp/process",
+        r = requests.post(f"{API_BASE_URL}/api/dsp/process",
                           json=payload, timeout=30)
         r.raise_for_status()
         res = r.json()
         state.dsp_chart_src = res["chart"]
         state.dsp_stats = res["stats"]
     except Exception as e:
-        state.dsp_stats = f"⚠️ 信号处理失败: {e}"
+        state.dsp_stats = f"信号处理失败: {e}"
     state.flush()
 ctrl.on_dsp = on_dsp
 
@@ -338,6 +441,58 @@ def on_data_update(data: dict):
     # # state.dirty("tl_data|tl_x|depth_grid|tl_2d|ray_data|eigen_delays|eigen_amps|sim_status|ssp_chart_src|multipath_chart_src")
     # update_scene(state)
 
+    src = data.get("source", "bellhop_arlpy")
+
+    # ── COMSOL 散射结果分支 ──────────────────────────────────
+    if src == "comsol_scatter":
+        pat = data.get("scatter_pattern", []) or []
+        err = str(data.get("error", "") or "")
+        if err:
+            status_text = f"散射计算失败：{err}"
+        else:
+            status_text = (
+                f"场网格 {int(data.get('scatter_field_nr', 0) or 0)}×"
+                f"{int(data.get('scatter_field_nz', 0) or 0)}，"
+                f"指向性 {len(data.get('scatter_angles', []) or [])} 点"
+            )
+            if pat:
+                # 指向性列表为 0..180 再镜像 179..1；180° 位于前半段末尾
+                n_half = (len(pat) + 2) // 2
+                back_idx = min(n_half - 1, len(pat) - 1)
+                try:
+                    status_text += (
+                        f"；TS(0°)={float(pat[0]):.1f} dB，"
+                        f"TS(180°)={float(pat[back_idx]):.1f} dB"
+                    )
+                except Exception:
+                    pass
+
+        updates = {
+            "scatter_angles": json.dumps(data.get("scatter_angles", []) or []),
+            "scatter_pattern": json.dumps(pat),
+            "scatter_field": json.dumps(data.get("scatter_field", []) or []),
+            "scatter_field_r": json.dumps(data.get("scatter_field_r", []) or []),
+            "scatter_field_z": json.dumps(data.get("scatter_field_z", []) or []),
+            "scatter_field_nr": int(data.get("scatter_field_nr", 0) or 0),
+            "scatter_field_nz": int(data.get("scatter_field_nz", 0) or 0),
+            "scatter_rays": json.dumps(data.get("scatter_rays", []) or []),
+            "scatter_ray_sizes": json.dumps(data.get("scatter_ray_sizes", []) or []),
+            "error_msg": err,
+            "scatter_status": status_text,
+            "result_view": "scatter",
+            "sim_source": "comsol_scatter",
+            "sim_status": f"error: {err}" if err else "done",
+        }
+        state.update(updates)
+        fig = {
+            "scatter_polar_chart_src": build_scatter_polar_chart_src(state),
+            "scatter_field_chart_src": build_scatter_field_chart_src(state),
+        }
+        state.update(fig)
+        state.flush()
+        update_scene(state)
+        return  # COMSOL 结果没有本征声线，不触发 DSP
+
     # 构建要更新的字段字典
     updates = {}
 
@@ -377,6 +532,10 @@ def on_data_update(data: dict):
 
     # 固定更新仿真状态
     updates["sim_status"] = "done"
+    updates["result_view"] = "channel"
+    updates["error_msg"] = str(data.get("error", "") or "")
+    if src in ("bellhop_arlpy", "bellhop_aubellhop"):
+        updates["sim_source"] = src
 
     state.update(updates)
     fig = {}
@@ -414,26 +573,42 @@ with VAppLayout(server, full_height=True) as layout:
 
                 # 右栏 (3/12) : 图表显示 (内部滚动)
                 with vuetify.VCol(cols=3, classes="pa-2", style="height: 100%; overflow-y:auto; "):
-                    html.H3("信道响应", classes="text-h6 mb-2")
-                    vuetify.VDivider(classes="mb-2")
-                    html.Div("声速剖面", classes="text-body-2 mb-1")
-                    # 使用 v-bind:src 绑定到 state.ssp_chart_src，动态显示图片
-                    html.Img(v_bind_src=("ssp_chart_src", ""), style="width:100%;max-height:200px;")
-                    html.Div("多径到达", classes="text-body-2 mt-3 mb-1")
-                    html.Img(v_bind_src=("multipath_chart_src", ""), style="width:100%;max-height:150px;")
-                    html.Div("冲激响应热力图", classes="text-body-2 mt-3 mb-1")
-                    html.Img(v_bind_src=("ir_heatmap_src", ""), style="width:100%;max-height:280px;")
-                    html.Div("信号处理 (匹配滤波)", classes="text-body-2 mt-3 mb-1")
-                    html.Img(
-                        v_bind_src=("dsp_chart_src", ""),
-                        style="width:100%; cursor:zoom-in;",
-                        click=ctrl.on_dsp_zoom,
-                    )
-                    html.Div(
-                        "{{ dsp_stats }}",
-                        classes="text-caption grey--text mb-2",
-                        style="white-space: pre-line;"
-                    )
+                    # ── Bellhop 信道结果 ──
+                    with html.Div(v_if="sim_source !== 'comsol_scatter'"):
+                        html.H3("信道响应", classes="text-h6 mb-2")
+                        vuetify.VDivider(classes="mb-2")
+                        html.Div("声速剖面", classes="text-body-2 mb-1")
+                        # 使用 v-bind:src 绑定到 state.ssp_chart_src，动态显示图片
+                        html.Img(v_bind_src=("ssp_chart_src", ""), style="width:100%;max-height:200px;")
+                        html.Div("多径到达", classes="text-body-2 mt-3 mb-1")
+                        html.Img(v_bind_src=("multipath_chart_src", ""), style="width:100%;max-height:150px;")
+                        html.Div("冲激响应热力图", classes="text-body-2 mt-3 mb-1")
+                        html.Img(v_bind_src=("ir_heatmap_src", ""), style="width:100%;max-height:280px;")
+                        html.Div("信号处理 (匹配滤波)", classes="text-body-2 mt-3 mb-1")
+                        html.Img(
+                            v_bind_src=("dsp_chart_src", ""),
+                            style="width:100%; cursor:zoom-in;",
+                            click=ctrl.on_dsp_zoom,
+                        )
+                        html.Div(
+                            "{{ dsp_stats }}",
+                            classes="text-caption grey--text mb-2",
+                            style="white-space: pre-line;"
+                        )
+
+                    # ── COMSOL 散射结果 ──
+                    with html.Div(v_if="sim_source === 'comsol_scatter'"):
+                        html.H3("散射响应", classes="text-h6 mb-2")
+                        vuetify.VDivider(classes="mb-2")
+                        html.Div("散射指向性 / 目标强度 (TS)", classes="text-body-2 mb-1")
+                        html.Img(v_bind_src=("scatter_polar_chart_src", ""),
+                                 style="width:100%;max-height:340px;")
+                        html.Div("散射声压场 |p_sc|", classes="text-body-2 mt-3 mb-1")
+                        html.Img(v_bind_src=("scatter_field_chart_src", ""),
+                                 style="width:100%;max-height:380px;")
+                        html.Div("{{ scatter_status }}",
+                                 classes="text-caption grey--text mb-2",
+                                 style="white-space: pre-line;")
                     # 信号处理大图弹窗：点击小图打开，点击遮罩或「关闭」退出
                     with vuetify.VDialog(
                         v_model=("dsp_dialog", False),
@@ -465,4 +640,4 @@ start_redis_subscriber(server)
 
 # 启动 Trame 开发服务器 (默认监听 8080 端口)
 if __name__ == "__main__":
-    server.start(port=8080)
+    server.start(port=int(os.getenv("FRONTEND_PORT", "8080")))
